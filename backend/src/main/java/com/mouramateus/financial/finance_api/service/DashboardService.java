@@ -6,7 +6,10 @@ import com.mouramateus.financial.finance_api.entity.Card;
 import com.mouramateus.financial.finance_api.entity.CategoryType;
 import com.mouramateus.financial.finance_api.entity.Transaction;
 import com.mouramateus.financial.finance_api.entity.User;
+import com.mouramateus.financial.finance_api.entity.Loan;
+import com.mouramateus.financial.finance_api.entity.LoanRepayment;
 import com.mouramateus.financial.finance_api.repository.CardInvoicePaymentRepository;
+import com.mouramateus.financial.finance_api.repository.LoanRepository;
 import com.mouramateus.financial.finance_api.repository.TransactionRepository;
 import com.mouramateus.financial.finance_api.repository.UserRepository;
 import com.mouramateus.financial.finance_api.util.CardBilling;
@@ -27,12 +30,15 @@ public class DashboardService {
     private final TransactionRepository transactionRepository;
     private final UserRepository userRepository;
     private final CardInvoicePaymentRepository cardInvoicePaymentRepository;
+    private final LoanRepository loanRepository;
 
     public DashboardService(
             TransactionRepository transactionRepository,
             UserRepository userRepository,
-            CardInvoicePaymentRepository cardInvoicePaymentRepository
+            CardInvoicePaymentRepository cardInvoicePaymentRepository,
+            LoanRepository loanRepository
     ) {
+        this.loanRepository = loanRepository;
         this.transactionRepository = transactionRepository;
         this.userRepository = userRepository;
         this.cardInvoicePaymentRepository = cardInvoicePaymentRepository;
@@ -98,7 +104,32 @@ public class DashboardService {
                         p.getCard().getId() + "-" + YearMonth.of(p.getYear(), p.getMonth()), BigDecimal.ZERO))
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        return income.subtract(cashExpenses).subtract(paidInvoices);
+        return income.subtract(cashExpenses).subtract(paidInvoices).add(loanBalanceImpact(user, end));
+    }
+
+    /**
+     * Empréstimos novos (affectsBalance) tiram o valor do saldo na data em que
+     * foi emprestado e devolvem cada recebimento na data dele. Os antigos ficam
+     * de fora porque já foram lançados à mão como transações.
+     */
+    private BigDecimal loanBalanceImpact(User user, LocalDate end) {
+        BigDecimal impact = BigDecimal.ZERO;
+
+        for (Loan loan : loanRepository.findByUserOrderByDateLentDesc(user)) {
+            if (!loan.isAffectsBalance()) {
+                continue;
+            }
+            if (!loan.getDateLent().isAfter(end)) {
+                impact = impact.subtract(loan.getAmount());
+            }
+            for (LoanRepayment repayment : loan.getRepayments()) {
+                if (!repayment.getDate().isAfter(end)) {
+                    impact = impact.add(repayment.getAmount());
+                }
+            }
+        }
+
+        return impact;
     }
 
     private BigDecimal sumWhere(List<Transaction> transactions, Predicate<Transaction> filter) {

@@ -39,6 +39,7 @@ public class LoanService {
                 .amount(request.amount())
                 .dateLent(request.dateLent())
                 .expectedReturnDate(request.expectedReturnDate())
+                .affectsBalance(true)
                 .user(currentUser())
                 .build();
 

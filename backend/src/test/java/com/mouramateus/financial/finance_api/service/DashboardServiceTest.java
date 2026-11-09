@@ -8,7 +8,10 @@ import com.mouramateus.financial.finance_api.entity.Category;
 import com.mouramateus.financial.finance_api.entity.CategoryType;
 import com.mouramateus.financial.finance_api.entity.Transaction;
 import com.mouramateus.financial.finance_api.entity.User;
+import com.mouramateus.financial.finance_api.entity.Loan;
+import com.mouramateus.financial.finance_api.entity.LoanRepayment;
 import com.mouramateus.financial.finance_api.repository.CardInvoicePaymentRepository;
+import com.mouramateus.financial.finance_api.repository.LoanRepository;
 import com.mouramateus.financial.finance_api.repository.TransactionRepository;
 import com.mouramateus.financial.finance_api.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -40,13 +43,16 @@ class DashboardServiceTest {
     @Mock
     private CardInvoicePaymentRepository cardInvoicePaymentRepository;
 
+    @Mock
+    private LoanRepository loanRepository;
+
     private DashboardService dashboardService;
 
     private static final String EMAIL = "owner@test.com";
 
     @BeforeEach
     void setUp() {
-        dashboardService = new DashboardService(transactionRepository, userRepository, cardInvoicePaymentRepository);
+        dashboardService = new DashboardService(transactionRepository, userRepository, cardInvoicePaymentRepository, loanRepository);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(EMAIL, null)
         );
@@ -158,6 +164,57 @@ class DashboardServiceTest {
         assertThat(summary.getTotalExpenses()).isEqualByComparingTo("150.00");
         // A data real da transação continua intacta.
         assertThat(julyPurchase.getDate()).isEqualTo(LocalDate.of(2026, 7, 15));
+    }
+
+    @Test
+    void getSummary_newLoanDiscountsBalanceAndRepaymentsGiveItBack() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        LocalDate end = LocalDate.of(2026, 11, 30);
+
+        Transaction income = Transaction.builder()
+                .type(CategoryType.INCOME).amount(new BigDecimal("1000.00")).date(LocalDate.of(2026, 11, 1)).build();
+        Loan loan = Loan.builder().id(1L).user(owner).amount(new BigDecimal("600.00"))
+                .dateLent(LocalDate.of(2026, 11, 5)).affectsBalance(true).build();
+        loan.getRepayments().add(LoanRepayment.builder()
+                .loan(loan).amount(new BigDecimal("200.00")).date(LocalDate.of(2026, 11, 20)).build());
+        loan.getRepayments().add(LoanRepayment.builder()
+                .loan(loan).amount(new BigDecimal("100.00")).date(LocalDate.of(2026, 12, 3)).build());
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(transactionRepository.findByUser(owner)).thenReturn(List.of(income));
+        when(transactionRepository.findByUserAndDateLessThanEqual(owner, end)).thenReturn(List.of(income));
+        when(transactionRepository.findByUserAndCardIsNotNull(owner)).thenReturn(List.of());
+        when(cardInvoicePaymentRepository.findByCardIn(List.of())).thenReturn(List.of());
+        when(loanRepository.findByUserOrderByDateLentDesc(owner)).thenReturn(List.of(loan));
+
+        DashboardSummaryResponse summary = dashboardService.getSummary(2026, 11);
+
+        // 1000 - 600 + 200 (o recebimento de dezembro ainda não conta)
+        assertThat(summary.getBalance()).isEqualByComparingTo("600.00");
+        // empréstimo não é despesa: os totais do mês não mudam
+        assertThat(summary.getTotalExpenses()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void getSummary_legacyLoanDoesNotAffectBalance() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        LocalDate end = LocalDate.of(2026, 11, 30);
+
+        Transaction income = Transaction.builder()
+                .type(CategoryType.INCOME).amount(new BigDecimal("1000.00")).date(LocalDate.of(2026, 11, 1)).build();
+        Loan legacy = Loan.builder().id(1L).user(owner).amount(new BigDecimal("600.00"))
+                .dateLent(LocalDate.of(2026, 10, 5)).build();
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(transactionRepository.findByUser(owner)).thenReturn(List.of(income));
+        when(transactionRepository.findByUserAndDateLessThanEqual(owner, end)).thenReturn(List.of(income));
+        when(transactionRepository.findByUserAndCardIsNotNull(owner)).thenReturn(List.of());
+        when(cardInvoicePaymentRepository.findByCardIn(List.of())).thenReturn(List.of());
+        when(loanRepository.findByUserOrderByDateLentDesc(owner)).thenReturn(List.of(legacy));
+
+        DashboardSummaryResponse summary = dashboardService.getSummary(2026, 11);
+
+        assertThat(summary.getBalance()).isEqualByComparingTo("1000.00");
     }
 
     @Test

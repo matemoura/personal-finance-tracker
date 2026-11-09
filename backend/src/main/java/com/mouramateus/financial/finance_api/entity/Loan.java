@@ -36,6 +36,13 @@ public class Loan {
     @Column(name = "expected_return_date")
     private LocalDate expectedReturnDate;
 
+    // true = este empréstimo mexe no saldo acumulado (saída na data emprestada,
+    // entrada a cada recebimento). false = legado, já lançado à mão em transações.
+    @Column(name = "affects_balance", nullable = false)
+    @Builder.Default
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private boolean affectsBalance = false;
+
     @ManyToOne
     @JoinColumn(name = "user_id", nullable = false)
     @com.fasterxml.jackson.annotation.JsonIgnore
