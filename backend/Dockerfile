@@ -7,6 +7,9 @@ RUN mvn package -DskipTests -B
 
 FROM eclipse-temurin:17-jre
 WORKDIR /app
-COPY --from=build /app/target/finance-api-*.jar app.jar
+# Não roda como root: um bug de execução remota no app não vira root no container.
+RUN groupadd --system app && useradd --system --gid app --no-create-home app
+COPY --from=build --chown=app:app /app/target/finance-api-*.jar app.jar
+USER app
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]
