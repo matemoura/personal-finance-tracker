@@ -264,8 +264,6 @@ function renderTransactionsPage() {
         const formattedValue = formatCurrency(t.amount);
         const symbol = isIncome ? '+' : '−';
 
-        const safeTransaction = JSON.stringify(t).replace(/'/g, "&#39;");
-
         tr.innerHTML = `
             <td class="px-[18px] py-[13px] whitespace-nowrap" style="color:var(--app-muted)">${formattedDate}</td>
             <td class="px-[18px] py-[13px] font-semibold" style="color:var(--app-heading)">${escapeHtml(t.description)}</td>
@@ -278,12 +276,17 @@ function renderTransactionsPage() {
                 ${symbol} R$ ${formattedValue}
             </td>
             <td class="px-[18px] py-[13px] text-center whitespace-nowrap">
-                <button onclick='openEditModal(${safeTransaction})' title="Editar" aria-label="Editar transação"
+                <button data-action="edit" title="Editar" aria-label="Editar transação"
                     class="icon-btn px-1.5 py-1 transition hover:!text-[var(--app-primary)]" style="color:var(--app-muted)">${ICON_EDIT}</button>
                 <button onclick="deleteTransaction(${t.id})" title="Excluir" aria-label="Excluir transação"
                     class="icon-btn px-1.5 py-1 transition hover:!text-red-600" style="color:var(--app-muted)">${ICON_TRASH}</button>
             </td>
         `;
+
+        // A transação inteira (descrição livre do usuário) vai por closure, não
+        // serializada num onclick inline — escapeHtml não protege contexto de JS.
+        tr.querySelector('[data-action="edit"]').onclick = () => openEditModal(t);
+
         tbody.appendChild(tr);
     });
     staggerRowEntrance(tbody, "ledger-row-table");

@@ -337,7 +337,7 @@ function renderBills() {
             <td class="money px-[18px] py-[13px] text-right font-bold whitespace-nowrap" style="color:var(--app-heading)">R$ ${formatCurrency(bill.amount)}</td>
             <td class="px-[18px] py-[13px]"><span class="${statusClass} text-[11px] font-bold px-[9px] py-[3px] rounded-xl">${statusLabel}</span></td>
             <td class="px-[18px] py-[13px] text-center whitespace-nowrap">
-                ${isPaid ? "" : `<button onclick="openPayBillModal(${bill.id}, '${escapeHtml(bill.description)}', ${bill.amount})"
+                ${isPaid ? "" : `<button data-action="pay"
                     class="icon-btn px-1.5 py-1 transition hover:!text-[var(--app-primary)]" title="Marcar como pago" aria-label="Marcar conta como paga" style="color:var(--app-muted)">${ICON_CHECK}</button>`}
                 ${isPaid ? "" : `<button onclick="openBillModal(${bill.id})" title="Editar"
                     class="icon-btn px-1.5 py-1 transition hover:!text-[var(--app-primary)]" style="color:var(--app-muted)" aria-label="Editar conta">${ICON_EDIT}</button>`}
@@ -345,6 +345,13 @@ function renderBills() {
                     class="icon-btn px-1.5 py-1 transition hover:!text-red-600" style="color:var(--app-muted)" aria-label="Excluir conta">${ICON_TRASH}</button>`}
             </td>
         `;
+
+        // A descrição é texto livre do usuário: passa por closure em vez de ser
+        // embutida num onclick inline (escapeHtml não protege contexto de JS —
+        // o navegador decodifica &#39; de volta pra ' antes de executar).
+        const payBtn = tr.querySelector('[data-action="pay"]');
+        if (payBtn) payBtn.onclick = () => openPayBillModal(bill.id, bill.description, bill.amount);
+
         tbody.appendChild(tr);
     });
     staggerRowEntrance(tbody, "ledger-row-table");

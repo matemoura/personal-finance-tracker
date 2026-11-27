@@ -303,12 +303,18 @@ function renderLoans() {
             <td class="money px-[18px] py-[13px] text-right font-bold whitespace-nowrap" style="color:${isPaid ? 'var(--app-success)' : 'var(--app-danger)'}">R$ ${formatCurrency(loan.remaining)}</td>
             <td class="px-[18px] py-[13px]"><span class="${statusClass} text-[11px] font-bold px-[9px] py-[3px] rounded-xl">${statusLabel}</span></td>
             <td class="px-[18px] py-[13px] text-center whitespace-nowrap">
-                ${isPaid ? "" : `<button onclick="openRepaymentModal(${loan.id}, '${escapeHtml(loan.personName)}', ${loan.remaining})"
+                ${isPaid ? "" : `<button data-action="repay"
                     class="icon-btn px-1.5 py-1 transition hover:!text-[var(--app-primary)]" title="Registrar recebimento" aria-label="Registrar recebimento" style="color:var(--app-muted)">${ICON_COIN}</button>`}
                 <button onclick="deleteLoan(${loan.id})" title="Excluir" aria-label="Excluir empréstimo"
                     class="icon-btn px-1.5 py-1 transition hover:!text-red-600" style="color:var(--app-muted)">${ICON_TRASH}</button>
             </td>
         `;
+
+        // personName é texto livre do usuário: vai por closure, não por onclick
+        // inline (escapeHtml não protege contexto de JS dentro de atributo).
+        const repayBtn = tr.querySelector('[data-action="repay"]');
+        if (repayBtn) repayBtn.onclick = () => openRepaymentModal(loan.id, loan.personName, loan.remaining);
+
         tbody.appendChild(tr);
     });
     staggerRowEntrance(tbody, "ledger-row-table");

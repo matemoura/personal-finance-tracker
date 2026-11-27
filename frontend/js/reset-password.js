@@ -22,19 +22,25 @@ async function doReset() {
     btn.disabled = true;
 
     try {
-        const response = await fetch(`${API_URL}/api/auth/reset-password?token=${token}`, {
+        // O token vai no corpo (não na query string) pra não parar em logs de
+        // acesso e histórico de proxies.
+        const response = await fetch(`${API_URL}/api/auth/reset-password`, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json'
             },
-            body: JSON.stringify({ newPassword })
+            body: JSON.stringify({ token, newPassword })
         });
 
         if (response.ok) {
             showToast("Senha alterada com sucesso! Faça login agora.", "success");
             setTimeout(() => { window.location.href = "index.html"; }, 1500);
         } else {
-            const errorMsg = await response.text();
+            let errorMsg = "Não foi possível redefinir a senha.";
+            try {
+                const data = await response.json();
+                if (data && data.message) errorMsg = data.message;
+            } catch (e) { /* corpo não é JSON: mantém a mensagem padrão */ }
             showToast("Erro: " + errorMsg, "error");
         }
     } catch (error) {

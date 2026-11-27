@@ -362,7 +362,6 @@ async function loadTransactions() {
             const icon = isIncome ? '↑' : (t.category && t.category.icon ? escapeHtml(t.category.icon) : '↓');
             const iconBg = isIncome ? 'var(--app-success-bg)' : 'var(--app-soft)';
             const iconColor = isIncome ? 'var(--app-success)' : 'var(--app-primary-dark)';
-            const safeTransaction = JSON.stringify(t).replace(/'/g, "&#39;");
             const safeDescription = escapeHtml(t.description);
             li.innerHTML = `
                 <div class="w-[34px] h-[34px] rounded-lg flex items-center justify-center font-bold text-[13px] flex-shrink-0"
@@ -377,9 +376,11 @@ async function loadTransactions() {
                 <span class="money font-bold whitespace-nowrap" style="color:${isIncome ? 'var(--app-success)' : 'var(--app-danger)'}">
                     ${symbol} R$ ${formattedValue}
                 </span>
-                <button onclick='openEditModal(${safeTransaction})'
+                <button data-action="edit"
                     class="icon-btn p-1.5 rounded-md transition hover:bg-[var(--app-soft)]" style="color:var(--app-muted)" title="Editar" aria-label="Editar transação">${ICON_EDIT}</button>
             `;
+            // Closure em vez de JSON num onclick inline (escapeHtml não protege contexto de JS).
+            li.querySelector('[data-action="edit"]').onclick = () => openEditModal(t);
             listContainer.appendChild(li);
         });
         staggerRowEntrance(listContainer);
