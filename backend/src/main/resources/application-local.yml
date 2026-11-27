@@ -1,0 +1,6 @@
+# Profile SÓ para desenvolvimento local: SPRING_PROFILES_ACTIVE=local
+# Nunca ative em produção — o segredo abaixo é público (está no repositório).
+# É o base64 de "LOCAL-DEV-ONLY-DO-NOT-USE-IN-PRODUCTION-PLEASE!", legível ao
+# decodificar de propósito, pra nunca ser confundido com um segredo de verdade.
+app:
+  jwt-secret: ${JWT_SECRET:TE9DQUwtREVWLU9OTFktRE8tTk9ULVVTRS1JTi1QUk9EVUNUSU9OLVBMRUFTRSE=}

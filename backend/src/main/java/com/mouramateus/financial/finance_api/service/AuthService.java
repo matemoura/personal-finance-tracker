@@ -13,6 +13,8 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.Optional;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
@@ -22,6 +24,17 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final LoginAttemptService loginAttemptService;
+
+    private volatile String dummyHash;
+
+    private String dummyHash() {
+        String hash = dummyHash;
+        if (hash == null) {
+            hash = passwordEncoder.encode(UUID.randomUUID().toString());
+            dummyHash = hash;
+        }
+        return hash;
+    }
 
     public AuthResponse register( RegisterRequest request ) {
         if (userRepository.existsByEmail(request.email())) {
@@ -47,11 +60,15 @@ public class AuthService {
                     "Muitas tentativas de login para esta conta. Tente novamente em alguns minutos.");
         }
 
-        User user = userRepository.findByEmail(request.email())
-                .orElseThrow(() -> {
-                    loginAttemptService.registerFailure(request.email());
-                    return new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
-                });
+        Optional<User> found = userRepository.findByEmail(request.email());
+        if (found.isEmpty()) {
+            // Gasta o mesmo tempo de um bcrypt de verdade: sem isso, e-mail
+            // inexistente responde bem mais rápido e revela quem tem conta.
+            passwordEncoder.matches(request.password(), dummyHash());
+            loginAttemptService.registerFailure(request.email());
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
+        }
+        User user = found.get();
 
         if (!passwordEncoder.matches(request.password(), user.getPassword())) {
             loginAttemptService.registerFailure(request.email());

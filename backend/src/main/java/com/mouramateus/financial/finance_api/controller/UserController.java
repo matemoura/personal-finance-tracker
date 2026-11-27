@@ -8,18 +8,18 @@ import com.mouramateus.financial.finance_api.repository.UserRepository;
 import com.mouramateus.financial.finance_api.security.JwtService;
 import com.mouramateus.financial.finance_api.service.SupabaseStorageService;
 import com.mouramateus.financial.finance_api.service.UserService;
+import com.mouramateus.financial.finance_api.util.ImageSniffer;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.util.StringUtils;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
-
-import static java.util.Objects.*;
+import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/users")
@@ -30,6 +30,8 @@ public class UserController {
     private final UserRepository userRepository;
     private final JwtService jwtService;
     private final SupabaseStorageService supabaseStorageService;
+
+    private static final long MAX_PHOTO_BYTES = 2L * 1024 * 1024;
 
     // Endpoint leve para o frontend verificar periodicamente se o token ainda é
     // válido e o servidor está de pé, sem depender de o usuário navegar para
@@ -58,15 +60,31 @@ public class UserController {
             User user = userRepository.findByEmail(email)
                     .orElseThrow(() -> new RuntimeException("Usuário não encontrado"));
 
-            String fileName = user.getId() + "_" + StringUtils.cleanPath(requireNonNull(file.getOriginalFilename()));
-            String fileUrl = supabaseStorageService.uploadFile(file, fileName);
+            byte[] content = file.getBytes();
+
+            if (content.length == 0 || content.length > MAX_PHOTO_BYTES) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "A foto deve ter até 2 MB.");
+            }
+
+            // Formato decidido pelos bytes, não pelo Content-Type/nome do cliente.
+            ImageSniffer.ImageType type = ImageSniffer.detect(content)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "Formato não suportado. Envie uma imagem JPG, PNG, WEBP ou GIF."));
+
+            // Nome gerado no servidor: nada do que o cliente mandou entra na URL.
+            String fileName = user.getId() + "_" + UUID.randomUUID() + "." + type.extension();
+            String oldPhotoUrl = user.getPhotoUrl();
+
+            String fileUrl = supabaseStorageService.uploadFile(content, type.contentType(), fileName);
 
             user.setPhotoUrl(fileUrl);
             userRepository.save(user);
 
+            supabaseStorageService.deleteByPublicUrl(oldPhotoUrl);
+
             return ResponseEntity.ok(fileUrl);
         } catch (IOException e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Erro ao salvar foto: " + e.getMessage());
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body("Erro ao salvar foto.");
         }
     }
 

@@ -20,6 +20,7 @@ public class LoginAttemptService {
     private static class Attempt {
         final AtomicInteger failures = new AtomicInteger();
         volatile long lockedUntilMillis = 0;
+        volatile long lastFailureMillis = 0;
     }
 
     public boolean isLocked(String email) {
@@ -42,15 +43,30 @@ public class LoginAttemptService {
             attempt.lockedUntilMillis = 0;
         }
 
+        // Falhas antigas (sem bloqueio) expiram: 4 erros espalhados por meses
+        // não devem somar com um 5º erro hoje e travar a conta.
+        if (attempt.lockedUntilMillis == 0
+                && attempt.lastFailureMillis > 0
+                && now - attempt.lastFailureMillis >= LOCKOUT_MILLIS) {
+            attempt.failures.set(0);
+        }
+
+        attempt.lastFailureMillis = now;
         if (attempt.failures.incrementAndGet() >= MAX_ATTEMPTS) {
             attempt.lockedUntilMillis = now + LOCKOUT_MILLIS;
         }
 
         // Evita crescimento sem limite do mapa em cenários de muitos e-mails
-        // distintos (a mesma lógica de limpeza do RateLimitFilter).
+        // distintos. Remove bloqueios já vencidos E contagens paradas há mais de
+        // uma janela — antes só os bloqueados eram limpos, então e-mails com 1 a
+        // 4 falhas ficavam na memória para sempre.
         if (attempts.size() > 10_000) {
-            attempts.entrySet().removeIf(e ->
-                    e.getValue().lockedUntilMillis > 0 && e.getValue().lockedUntilMillis < now);
+            attempts.entrySet().removeIf(e -> {
+                Attempt a = e.getValue();
+                boolean lockExpired = a.lockedUntilMillis > 0 && a.lockedUntilMillis < now;
+                boolean staleCount = a.lockedUntilMillis == 0 && now - a.lastFailureMillis >= LOCKOUT_MILLIS;
+                return lockExpired || staleCount;
+            });
         }
     }
 

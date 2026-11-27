@@ -48,7 +48,13 @@ cd backend
 ./mvnw spring-boot:run
 ```
 
-Sem variáveis de ambiente, sobe com os defaults do `application.yml` (Postgres local em `localhost:5432/finance_db`). Para usar Supabase ou customizar qualquer coisa, copie `backend/.env.example` como referência e exporte as variáveis equivalentes antes de subir — o Spring Boot não lê arquivo `.env` diretamente, então elas precisam estar no ambiente (ou no `application-local.yml`, se preferir).
+Para desenvolvimento local, ative o profile `local` — ele traz um `JWT_SECRET` de dev (público, só para uso local) e os demais defaults do `application.yml` (Postgres local em `localhost:5432/finance_db`):
+
+```bash
+SPRING_PROFILES_ACTIVE=local ./mvnw spring-boot:run
+```
+
+Sem o profile `local` e sem `JWT_SECRET` definido, o app **recusa subir** de propósito (nunca assina tokens com um segredo conhecido). Para usar Supabase ou customizar qualquer coisa, copie `backend/.env.example` como referência e exporte as variáveis equivalentes antes de subir — o Spring Boot não lê arquivo `.env` diretamente, então elas precisam estar no ambiente (ou no `application-local.yml`, se preferir).
 
 Migrations do Flyway rodam automaticamente no start.
 
