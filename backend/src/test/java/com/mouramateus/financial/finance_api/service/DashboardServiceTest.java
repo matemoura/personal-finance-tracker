@@ -10,6 +10,7 @@ import com.mouramateus.financial.finance_api.entity.Transaction;
 import com.mouramateus.financial.finance_api.entity.User;
 import com.mouramateus.financial.finance_api.entity.Loan;
 import com.mouramateus.financial.finance_api.entity.LoanRepayment;
+import com.mouramateus.financial.finance_api.entity.LoanType;
 import com.mouramateus.financial.finance_api.repository.CardInvoicePaymentRepository;
 import com.mouramateus.financial.finance_api.repository.LoanRepository;
 import com.mouramateus.financial.finance_api.repository.TransactionRepository;
@@ -193,6 +194,35 @@ class DashboardServiceTest {
         assertThat(summary.getBalance()).isEqualByComparingTo("600.00");
         // empréstimo não é despesa: os totais do mês não mudam
         assertThat(summary.getTotalExpenses()).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void getSummary_borrowedLoanAddsToBalanceAndPaymentsTakeItOut() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        LocalDate end = LocalDate.of(2026, 11, 30);
+
+        Transaction income = Transaction.builder()
+                .type(CategoryType.INCOME).amount(new BigDecimal("1000.00")).date(LocalDate.of(2026, 11, 1)).build();
+        Loan loan = Loan.builder().id(1L).user(owner).type(LoanType.BORROWED).amount(new BigDecimal("600.00"))
+                .dateLent(LocalDate.of(2026, 11, 5)).affectsBalance(true).build();
+        loan.getRepayments().add(LoanRepayment.builder()
+                .loan(loan).amount(new BigDecimal("200.00")).date(LocalDate.of(2026, 11, 20)).build());
+        loan.getRepayments().add(LoanRepayment.builder()
+                .loan(loan).amount(new BigDecimal("100.00")).date(LocalDate.of(2026, 12, 3)).build());
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(transactionRepository.findByUser(owner)).thenReturn(List.of(income));
+        when(transactionRepository.findByUserAndDateLessThanEqual(owner, end)).thenReturn(List.of(income));
+        when(transactionRepository.findByUserAndCardIsNotNull(owner)).thenReturn(List.of());
+        when(cardInvoicePaymentRepository.findByCardIn(List.of())).thenReturn(List.of());
+        when(loanRepository.findByUserOrderByDateLentDesc(owner)).thenReturn(List.of(loan));
+
+        DashboardSummaryResponse summary = dashboardService.getSummary(2026, 11);
+
+        // 1000 + 600 - 200 (o pagamento de dezembro ainda não conta)
+        assertThat(summary.getBalance()).isEqualByComparingTo("1400.00");
+        // empréstimo não é receita: os totais do mês não mudam
+        assertThat(summary.getTotalIncome()).isEqualByComparingTo("1000.00");
     }
 
     @Test

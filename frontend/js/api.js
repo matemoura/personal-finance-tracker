@@ -469,6 +469,16 @@ async function checkDueReminders() {
     const bills = await billsRes.json();
     const cards = await cardsRes.json();
 
+    // Empréstimos são opcionais aqui: se a chamada falhar, o sino segue
+    // funcionando só com contas e faturas.
+    let loans = [];
+    try {
+      const loansRes = await apiFetch("/api/loans");
+      if (loansRes.ok) loans = await loansRes.json();
+    } catch (e) {
+      console.error("Erro ao buscar empréstimos para os lembretes:", e);
+    }
+
     const today = new Date();
     today.setHours(0, 0, 0, 0);
 
@@ -485,6 +495,16 @@ async function checkDueReminders() {
       const due = new Date(b.dueDate + "T00:00:00");
       if (b.status === "OVERDUE" || due <= horizon) {
         items.push({ page: "bills.html", label: b.description, amount: b.amount, date: b.dueDate });
+      }
+    });
+
+    // Dinheiro que peguei emprestado e ainda não terminei de pagar, com
+    // previsão de pagamento atrasada ou nos próximos 7 dias.
+    loans.forEach(l => {
+      if (l.type !== "BORROWED" || l.status === "PAID" || !l.expectedReturnDate) return;
+      const due = new Date(l.expectedReturnDate + "T00:00:00");
+      if (due <= horizon) {
+        items.push({ page: "loans.html", label: `Pagar ${l.personName}`, amount: l.remaining, date: l.expectedReturnDate });
       }
     });
 

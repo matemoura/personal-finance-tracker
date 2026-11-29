@@ -8,6 +8,7 @@ import com.mouramateus.financial.finance_api.entity.Transaction;
 import com.mouramateus.financial.finance_api.entity.User;
 import com.mouramateus.financial.finance_api.entity.Loan;
 import com.mouramateus.financial.finance_api.entity.LoanRepayment;
+import com.mouramateus.financial.finance_api.entity.LoanType;
 import com.mouramateus.financial.finance_api.repository.CardInvoicePaymentRepository;
 import com.mouramateus.financial.finance_api.repository.LoanRepository;
 import com.mouramateus.financial.finance_api.repository.TransactionRepository;
@@ -109,8 +110,10 @@ public class DashboardService {
 
     /**
      * Empréstimos novos (affectsBalance) tiram o valor do saldo na data em que
-     * foi emprestado e devolvem cada recebimento na data dele. Os antigos ficam
-     * de fora porque já foram lançados à mão como transações.
+     * foi emprestado e devolvem cada recebimento na data dele. Se o dinheiro foi
+     * pego emprestado (BORROWED) é o inverso: o valor entra no saldo quando foi
+     * recebido e sai a cada pagamento. Os antigos ficam de fora porque já foram
+     * lançados à mão como transações.
      */
     private BigDecimal loanBalanceImpact(User user, LocalDate end) {
         BigDecimal impact = BigDecimal.ZERO;
@@ -119,12 +122,15 @@ public class DashboardService {
             if (!loan.isAffectsBalance()) {
                 continue;
             }
+            // +1 quando o dinheiro entrou na minha conta, -1 quando saiu
+            int sign = loan.getType() == LoanType.BORROWED ? 1 : -1;
+
             if (!loan.getDateLent().isAfter(end)) {
-                impact = impact.subtract(loan.getAmount());
+                impact = impact.add(loan.getAmount().multiply(BigDecimal.valueOf(sign)));
             }
             for (LoanRepayment repayment : loan.getRepayments()) {
                 if (!repayment.getDate().isAfter(end)) {
-                    impact = impact.add(repayment.getAmount());
+                    impact = impact.add(repayment.getAmount().multiply(BigDecimal.valueOf(-sign)));
                 }
             }
         }

@@ -1,27 +1,30 @@
 let allLoans = [];
 let currentFilter = "ALL";
+let currentTypeFilter = "ALL";
+let currentLoanType = "LENT";
 let activeRepaymentLoanId = null;
+let activeRepaymentLoanType = "LENT";
 
 const TOUR_STEPS = [
     {
-        selector: ".grid.grid-cols-1.md\\:grid-cols-3",
+        selector: "#loans-summary",
         title: "Resumo dos empréstimos",
-        text: "Veja quanto você já emprestou no total, quanto já recebeu de volta e quanto ainda está pendente."
+        text: "Veja quanto você tem a receber de quem pegou dinheiro com você e quanto ainda deve a quem te emprestou."
     },
     {
         selector: "#loans-filter-bar",
-        title: "Filtrar por status",
-        text: "Filtre a lista pra ver só os empréstimos pendentes, parcialmente recebidos ou já quitados."
+        title: "Filtrar a lista",
+        text: "Filtre por tipo (a receber ou a pagar) e por status: pendentes, parciais ou já quitados."
     },
     {
         selector: "button[onclick='openLoanModal()']",
         title: "Novo Empréstimo",
-        text: "Registre um dinheiro que você emprestou pra alguém, com a data e uma previsão de devolução opcional."
+        text: "Registre dinheiro que você emprestou ou que pegou emprestado, com a data e uma previsão de devolução opcional."
     },
     {
         selector: "#loans-body",
         title: "Seus empréstimos",
-        text: "Registre um recebimento (mesmo que parcial) ou exclua um empréstimo por aqui."
+        text: "Registre um recebimento ou pagamento (mesmo que parcial) ou exclua um empréstimo por aqui."
     }
 ];
 
@@ -29,6 +32,7 @@ document.addEventListener("DOMContentLoaded", () => {
     loadUserData();
     setupSettingsEvents();
     document.querySelector('.filter-pill[data-filter="ALL"]').classList.add("filter-active");
+    document.querySelector('.filter-pill[data-type-filter="ALL"]').classList.add("filter-active");
     loadLoans();
     setupMoneyInput_loanAmount();
     setupMoneyInput_repaymentAmount();
@@ -253,9 +257,12 @@ async function loadLoans() {
 
         if (summaryResponse.ok) {
             const summary = await summaryResponse.json();
-            animateCount(document.getElementById("summary-total-lent"), summary.totalLent);
-            animateCount(document.getElementById("summary-total-returned"), summary.totalReturned);
             animateCount(document.getElementById("summary-total-pending"), summary.totalPending);
+            animateCount(document.getElementById("summary-total-returned"), summary.totalReturned);
+            animateCount(document.getElementById("summary-total-owed"), summary.totalOwed);
+            animateCount(document.getElementById("summary-total-paid"), summary.totalPaid);
+            setCountNote("summary-pending-note", summary.pendingCount, "pessoa deve", "pessoas devem", "Ninguém te deve");
+            setCountNote("summary-owed-note", summary.owedCount, "empréstimo em aberto", "empréstimos em aberto", "Você não deve nada");
         }
     } catch (error) {
         console.error(error);
@@ -263,24 +270,75 @@ async function loadLoans() {
     }
 }
 
+function setCountNote(id, count, singular, plural, emptyText) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = count > 0 ? `${count} ${count > 1 ? plural : singular}` : emptyText;
+}
+
 function setStatusFilter(filter) {
     currentFilter = filter;
-    document.querySelectorAll(".filter-pill").forEach(btn => {
+    document.querySelectorAll(".filter-pill[data-filter]").forEach(btn => {
         btn.classList.toggle("filter-active", btn.dataset.filter === filter);
     });
     renderLoans();
 }
 
-const STATUS_LABELS = { PENDING: "Pendente", PARTIAL: "Parcial", PAID: "Pago" };
+function setTypeFilter(filter) {
+    currentTypeFilter = filter;
+    document.querySelectorAll(".filter-pill[data-type-filter]").forEach(btn => {
+        btn.classList.toggle("filter-active", btn.dataset.typeFilter === filter);
+    });
+    renderLoans();
+}
+
+const STATUS_LABELS = { PENDING: "Pendente", PARTIAL: "Parcial", PAID: "Quitado" };
 const STATUS_CLASSES = { PENDING: "pill-expense", PARTIAL: "pill-partial", PAID: "pill-income" };
+
+// Textos que mudam conforme o sentido do dinheiro: LENT = emprestei (vou
+// receber), BORROWED = peguei emprestado (preciso pagar).
+const LOAN_TEXTS = {
+    LENT: {
+        badge: "A receber",
+        person: "Para quem você emprestou?",
+        date: "Data do empréstimo",
+        returnDate: "Previsão de volta",
+        saved: "Empréstimo registrado!",
+        repayTitle: "Registrar Recebimento",
+        repayAction: "Registrar recebimento",
+        repayAmount: "Valor recebido",
+        repayConfirm: "Confirmar Recebimento",
+        repayStamp: "RECEBIDO",
+        repaySaved: "Recebimento registrado!",
+        owes: (name, value) => `${name} ainda deve R$ ${value}.`
+    },
+    BORROWED: {
+        badge: "A pagar",
+        person: "De quem você pegou emprestado?",
+        date: "Data em que recebeu",
+        returnDate: "Previsão de pagamento",
+        saved: "Dívida registrada!",
+        repayTitle: "Registrar Pagamento",
+        repayAction: "Registrar pagamento",
+        repayAmount: "Valor pago",
+        repayConfirm: "Confirmar Pagamento",
+        repayStamp: "PAGO",
+        repaySaved: "Pagamento registrado!",
+        owes: (name, value) => `Você ainda deve R$ ${value} a ${name}.`
+    }
+};
+
+function loanTexts(type) {
+    return LOAN_TEXTS[type] || LOAN_TEXTS.LENT;
+}
 
 function renderLoans() {
     const tbody = document.getElementById("loans-body");
     tbody.innerHTML = "";
 
-    const filtered = currentFilter === "ALL"
-        ? allLoans
-        : allLoans.filter(l => l.status === currentFilter);
+    const filtered = allLoans.filter(l =>
+        (currentFilter === "ALL" || l.status === currentFilter) &&
+        (currentTypeFilter === "ALL" || (l.type || "LENT") === currentTypeFilter));
 
     if (filtered.length === 0) {
         tbody.innerHTML = '<tr><td colspan="7" class="p-8 text-center" style="color:var(--app-muted)">Nenhum empréstimo encontrado.</td></tr>';
@@ -294,9 +352,14 @@ function renderLoans() {
         const statusLabel = STATUS_LABELS[loan.status] || loan.status;
         const statusClass = STATUS_CLASSES[loan.status] || "category-pill";
         const isPaid = loan.status === "PAID";
+        const loanType = loan.type || "LENT";
+        const texts = loanTexts(loanType);
 
         tr.innerHTML = `
-            <td class="px-[18px] py-[13px] font-semibold" style="color:var(--app-heading)">${escapeHtml(loan.personName)}</td>
+            <td class="px-[18px] py-[13px] font-semibold" style="color:var(--app-heading)">
+                ${escapeHtml(loan.personName)}
+                <span class="category-pill ml-1.5 align-middle text-[10.5px] font-bold px-[7px] py-[2px] rounded-xl whitespace-nowrap">${texts.badge}</span>
+            </td>
             <td class="px-[18px] py-[13px]" style="color:var(--app-muted)">${escapeHtml(loan.description) || '-'}</td>
             <td class="px-[18px] py-[13px] whitespace-nowrap" style="color:var(--app-muted)">${formatDate(loan.dateLent)}</td>
             <td class="money px-[18px] py-[13px] text-right font-bold whitespace-nowrap" style="color:var(--app-heading)">R$ ${formatCurrency(loan.amount)}</td>
@@ -304,7 +367,7 @@ function renderLoans() {
             <td class="px-[18px] py-[13px]"><span class="${statusClass} text-[11px] font-bold px-[9px] py-[3px] rounded-xl">${statusLabel}</span></td>
             <td class="px-[18px] py-[13px] text-center whitespace-nowrap">
                 ${isPaid ? "" : `<button data-action="repay"
-                    class="icon-btn px-1.5 py-1 transition hover:!text-[var(--app-primary)]" title="Registrar recebimento" aria-label="Registrar recebimento" style="color:var(--app-muted)">${ICON_COIN}</button>`}
+                    class="icon-btn px-1.5 py-1 transition hover:!text-[var(--app-primary)]" title="${texts.repayAction}" aria-label="${texts.repayAction}" style="color:var(--app-muted)">${ICON_COIN}</button>`}
                 <button onclick="deleteLoan(${loan.id})" title="Excluir" aria-label="Excluir empréstimo"
                     class="icon-btn px-1.5 py-1 transition hover:!text-red-600" style="color:var(--app-muted)">${ICON_TRASH}</button>
             </td>
@@ -313,15 +376,29 @@ function renderLoans() {
         // personName é texto livre do usuário: vai por closure, não por onclick
         // inline (escapeHtml não protege contexto de JS dentro de atributo).
         const repayBtn = tr.querySelector('[data-action="repay"]');
-        if (repayBtn) repayBtn.onclick = () => openRepaymentModal(loan.id, loan.personName, loan.remaining);
+        if (repayBtn) repayBtn.onclick = () => openRepaymentModal(loan.id, loan.personName, loan.remaining, loanType);
 
         tbody.appendChild(tr);
     });
     staggerRowEntrance(tbody, "ledger-row-table");
 }
 
+function setLoanType(type) {
+    currentLoanType = type;
+    const texts = loanTexts(type);
+    document.querySelectorAll(".filter-pill[data-loan-type]").forEach(btn => {
+        btn.classList.toggle("filter-active", btn.dataset.loanType === type);
+    });
+    document.getElementById("loanPersonLabel").textContent = texts.person;
+    document.getElementById("loanDateLabel").textContent = texts.date;
+    document.getElementById("loanReturnLabel").textContent = texts.returnDate;
+    document.getElementById("loanPersonName").placeholder = type === "BORROWED" ? "Ex: Maria" : "Ex: João";
+}
+
 function openLoanModal() {
     document.getElementById("loanModal").classList.remove("hidden");
+    // abre já no tipo que o usuário está filtrando, senão em "Emprestei"
+    setLoanType(currentTypeFilter === "BORROWED" ? "BORROWED" : "LENT");
     clearFieldErrors(["loanPersonName", "loanAmount", "loanDateLent"]);
     document.getElementById("loanPersonName").value = "";
     document.getElementById("loanAmount").value = "";
@@ -352,11 +429,11 @@ async function createLoan() {
         const response = await apiFetch("/api/loans", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ personName, description, amount, dateLent, expectedReturnDate })
+            body: JSON.stringify({ personName, description, amount, dateLent, expectedReturnDate, type: currentLoanType })
         });
 
         if (response.ok) {
-            showToast("Empréstimo registrado!", "success");
+            showToast(loanTexts(currentLoanType).saved, "success");
             closeLoanModal();
             loadLoans();
         } else {
@@ -369,11 +446,17 @@ async function createLoan() {
     }
 }
 
-function openRepaymentModal(loanId, personName, remaining) {
+function openRepaymentModal(loanId, personName, remaining, type) {
     activeRepaymentLoanId = loanId;
+    activeRepaymentLoanType = type || "LENT";
+    const texts = loanTexts(activeRepaymentLoanType);
     clearFieldErrors(["repaymentAmount", "repaymentDate"]);
+    document.getElementById("repaymentTitle").textContent = texts.repayTitle;
+    document.getElementById("repaymentAmountLabel").textContent = texts.repayAmount;
+    document.getElementById("saveRepaymentBtn").textContent = texts.repayConfirm;
+    document.getElementById("loan-stamp-mark").textContent = texts.repayStamp;
     document.getElementById("repaymentContext").innerText =
-        `${personName} ainda deve R$ ${formatCurrency(remaining)}.`;
+        texts.owes(personName, formatCurrency(remaining));
     document.getElementById("repaymentAmount").value = "";
     document.getElementById("repaymentDate").valueAsDate = new Date();
     document.getElementById("repaymentModal").classList.remove("hidden");
@@ -407,7 +490,7 @@ async function submitRepayment() {
 
         if (response.ok) {
             stampConfirmation("loan-stamp-mark", () => {
-                showToast("Recebimento registrado!", "success");
+                showToast(loanTexts(activeRepaymentLoanType).repaySaved, "success");
                 closeRepaymentModal();
                 loadLoans();
             });
@@ -425,7 +508,7 @@ async function submitRepayment() {
 }
 
 async function deleteLoan(id) {
-    if (!confirm("Tem certeza que deseja excluir este empréstimo? Isso também remove o histórico de recebimentos dele.")) return;
+    if (!confirm("Tem certeza que deseja excluir este empréstimo? Isso também remove o histórico de recebimentos ou pagamentos dele.")) return;
 
     try {
         const response = await apiFetch(`/api/loans/${id}`, { method: "DELETE" });

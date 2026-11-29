@@ -5,6 +5,8 @@ import com.mouramateus.financial.finance_api.dto.LoanResponse;
 import com.mouramateus.financial.finance_api.dto.LoanSummaryResponse;
 import com.mouramateus.financial.finance_api.dto.RepaymentCreateRequest;
 import com.mouramateus.financial.finance_api.entity.Loan;
+import com.mouramateus.financial.finance_api.entity.LoanRepayment;
+import com.mouramateus.financial.finance_api.entity.LoanType;
 import com.mouramateus.financial.finance_api.entity.User;
 import com.mouramateus.financial.finance_api.repository.LoanRepaymentRepository;
 import com.mouramateus.financial.finance_api.repository.LoanRepository;
@@ -60,7 +62,7 @@ class LoanServiceTest {
     @Test
     void create_savesLoanWithStatusPending() {
         User owner = User.builder().id(1L).email(EMAIL).build();
-        LoanCreateRequest request = new LoanCreateRequest("João", "Almoço", new BigDecimal("100.00"), LocalDate.now(), null);
+        LoanCreateRequest request = new LoanCreateRequest("João", "Almoço", new BigDecimal("100.00"), LocalDate.now(), null, null);
 
         when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
         when(loanRepository.save(any(Loan.class))).thenAnswer(inv -> {
@@ -76,6 +78,38 @@ class LoanServiceTest {
         assertThat(result.amountReturned()).isEqualByComparingTo("0");
         assertThat(result.remaining()).isEqualByComparingTo("100.00");
         assertThat(result.status()).isEqualTo("PENDING");
+        // sem tipo informado, assume que o dinheiro foi emprestado a outra pessoa
+        assertThat(result.type()).isEqualTo(LoanType.LENT);
+    }
+
+    @Test
+    void create_borrowedKeepsTypeBorrowed() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        LoanCreateRequest request = new LoanCreateRequest(
+                "Maria", null, new BigDecimal("300.00"), LocalDate.now(), null, LoanType.BORROWED);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(loanRepository.save(any(Loan.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        LoanResponse result = loanService.create(request);
+
+        assertThat(result.type()).isEqualTo(LoanType.BORROWED);
+        assertThat(result.status()).isEqualTo("PENDING");
+    }
+
+    @Test
+    void registerRepayment_borrowedAmountExceedsRemaining_mentionsPayment() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        Loan loan = Loan.builder().id(5L).user(owner).type(LoanType.BORROWED)
+                .amount(new BigDecimal("100.00")).build();
+        RepaymentCreateRequest request = new RepaymentCreateRequest(new BigDecimal("150.00"), LocalDate.now());
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(loanRepository.findById(5L)).thenReturn(Optional.of(loan));
+
+        assertThatThrownBy(() -> loanService.registerRepayment(5L, request))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("Valor do pagamento");
     }
 
     @Test
@@ -172,5 +206,32 @@ class LoanServiceTest {
         assertThat(summary.totalReturned()).isEqualByComparingTo("0");
         assertThat(summary.totalPending()).isEqualByComparingTo("150.00");
         assertThat(summary.pendingCount()).isEqualTo(2);
+        assertThat(summary.totalBorrowed()).isEqualByComparingTo("0");
+        assertThat(summary.owedCount()).isEqualTo(0);
+    }
+
+    @Test
+    void getSummary_separatesBorrowedFromLent() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        Loan lent = Loan.builder().id(1L).user(owner).amount(new BigDecimal("100.00")).build();
+        Loan borrowed = Loan.builder().id(2L).user(owner).type(LoanType.BORROWED)
+                .amount(new BigDecimal("500.00")).build();
+        borrowed.getRepayments().add(LoanRepayment.builder()
+                .loan(borrowed).amount(new BigDecimal("200.00")).date(LocalDate.now()).build());
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(loanRepository.findByUserOrderByDateLentDesc(owner)).thenReturn(List.of(lent, borrowed));
+
+        LoanSummaryResponse summary = loanService.getSummary();
+
+        // o que emprestei não se mistura com o que devo
+        assertThat(summary.totalLent()).isEqualByComparingTo("100.00");
+        assertThat(summary.totalPending()).isEqualByComparingTo("100.00");
+        assertThat(summary.pendingCount()).isEqualTo(1);
+
+        assertThat(summary.totalBorrowed()).isEqualByComparingTo("500.00");
+        assertThat(summary.totalPaid()).isEqualByComparingTo("200.00");
+        assertThat(summary.totalOwed()).isEqualByComparingTo("300.00");
+        assertThat(summary.owedCount()).isEqualTo(1);
     }
 }

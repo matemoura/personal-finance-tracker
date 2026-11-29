@@ -129,7 +129,7 @@
         <header class="app-header border-b px-4 md:px-7 py-[15px] flex flex-col md:flex-row md:items-center gap-4 sticky top-0 z-10">
             <div>
                 <div class="page-title text-[19px] font-bold" style="color:var(--app-heading)">Empréstimos</div>
-                <div class="text-xs" style="color:var(--app-muted)">Dinheiro que você emprestou e vai receber de volta</div>
+                <div class="text-xs" style="color:var(--app-muted)">Dinheiro que você emprestou e dinheiro que pegou emprestado</div>
             </div>
             <button onclick="openLoanModal()"
                 class="app-button md:ml-auto flex items-center justify-center gap-2 px-4 py-[9px] rounded-lg font-semibold text-[13px] transition">
@@ -140,23 +140,41 @@
 
         <div class="p-4 md:px-7 md:py-6 flex flex-col gap-5 max-w-[1100px] w-full mx-auto">
 
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-[18px]">
+            <div id="loans-summary" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-[18px]">
                 <div class="app-card px-5 py-4">
-                    <div class="text-xs font-semibold" style="color:var(--app-muted)">Total emprestado</div>
-                    <div id="summary-total-lent" class="money-lg text-[22px] font-extrabold mt-1" style="color:var(--app-heading)">R$ 0,00</div>
+                    <div class="text-xs font-semibold" style="color:var(--app-muted)">A receber</div>
+                    <div id="summary-total-pending" class="money-lg text-[22px] font-extrabold mt-1" style="color:var(--app-heading)">R$ 0,00</div>
+                    <div id="summary-pending-note" class="text-[11.5px] mt-0.5" style="color:var(--app-muted)">&nbsp;</div>
                 </div>
                 <div class="app-card px-5 py-4">
                     <div class="text-xs font-semibold" style="color:var(--app-muted)">Já recebido de volta</div>
                     <div id="summary-total-returned" class="money-lg text-[22px] font-extrabold mt-1" style="color:var(--app-success)">R$ 0,00</div>
                 </div>
                 <div class="app-card px-5 py-4">
-                    <div class="text-xs font-semibold" style="color:var(--app-muted)">Ainda pendente</div>
-                    <div id="summary-total-pending" class="money-lg text-[22px] font-extrabold mt-1" style="color:var(--app-danger)">R$ 0,00</div>
+                    <div class="text-xs font-semibold" style="color:var(--app-muted)">A pagar</div>
+                    <div id="summary-total-owed" class="money-lg text-[22px] font-extrabold mt-1" style="color:var(--app-danger)">R$ 0,00</div>
+                    <div id="summary-owed-note" class="text-[11.5px] mt-0.5" style="color:var(--app-muted)">&nbsp;</div>
+                </div>
+                <div class="app-card px-5 py-4">
+                    <div class="text-xs font-semibold" style="color:var(--app-muted)">Já pago</div>
+                    <div id="summary-total-paid" class="money-lg text-[22px] font-extrabold mt-1" style="color:var(--app-success)">R$ 0,00</div>
                 </div>
             </div>
 
-            <div id="loans-filter-bar" class="app-card px-[18px] py-3.5 flex items-center flex-wrap gap-2">
-                <span class="text-[11px] font-bold uppercase tracking-wider" style="color:var(--app-muted)">Filtrar:</span>
+            <div id="loans-filter-bar" class="app-card px-[18px] py-3.5 flex items-center flex-wrap gap-x-5 gap-y-2.5">
+                <div class="flex items-center flex-wrap gap-2">
+                    <span class="text-[11px] font-bold uppercase tracking-wider" style="color:var(--app-muted)">Tipo:</span>
+                    <div class="flex flex-wrap gap-1.5">
+                        <button data-type-filter="ALL" onclick="setTypeFilter('ALL')"
+                            class="filter-pill px-3 py-1.5 rounded-lg text-xs font-semibold transition">Todos</button>
+                        <button data-type-filter="LENT" onclick="setTypeFilter('LENT')"
+                            class="filter-pill px-3 py-1.5 rounded-lg text-xs font-semibold transition">A receber</button>
+                        <button data-type-filter="BORROWED" onclick="setTypeFilter('BORROWED')"
+                            class="filter-pill px-3 py-1.5 rounded-lg text-xs font-semibold transition">A pagar</button>
+                    </div>
+                </div>
+                <div class="flex items-center flex-wrap gap-2">
+                <span class="text-[11px] font-bold uppercase tracking-wider" style="color:var(--app-muted)">Status:</span>
                 <div class="flex flex-wrap gap-1.5">
                     <button data-filter="ALL" onclick="setStatusFilter('ALL')"
                         class="filter-pill px-3 py-1.5 rounded-lg text-xs font-semibold transition">Todos</button>
@@ -165,7 +183,8 @@
                     <button data-filter="PARTIAL" onclick="setStatusFilter('PARTIAL')"
                         class="filter-pill px-3 py-1.5 rounded-lg text-xs font-semibold transition">Parciais</button>
                     <button data-filter="PAID" onclick="setStatusFilter('PAID')"
-                        class="filter-pill px-3 py-1.5 rounded-lg text-xs font-semibold transition">Pagos</button>
+                        class="filter-pill px-3 py-1.5 rounded-lg text-xs font-semibold transition">Quitados</button>
+                </div>
                 </div>
             </div>
 
@@ -201,8 +220,14 @@
                     <button onclick="closeLoanModal()" class="icon-btn hover:text-red-600 transition" style="color:var(--app-muted)" aria-label="Fechar"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13"></path></svg></button>
                 </div>
                 <div class="p-5 flex flex-col gap-4 overflow-y-auto">
+                    <div class="grid grid-cols-2 gap-2" role="group" aria-label="Tipo de empréstimo">
+                        <button type="button" data-loan-type="LENT" onclick="setLoanType('LENT')"
+                            class="filter-pill px-3 py-2.5 rounded-lg text-[13px] font-semibold transition">Emprestei</button>
+                        <button type="button" data-loan-type="BORROWED" onclick="setLoanType('BORROWED')"
+                            class="filter-pill px-3 py-2.5 rounded-lg text-[13px] font-semibold transition">Peguei emprestado</button>
+                    </div>
                     <div>
-                        <label class="block text-[11.5px] font-bold uppercase tracking-wider mb-1.5" style="color:var(--app-muted)">Para quem você emprestou?</label>
+                        <label id="loanPersonLabel" class="block text-[11.5px] font-bold uppercase tracking-wider mb-1.5" style="color:var(--app-muted)">Para quem você emprestou?</label>
                         <input type="text" id="loanPersonName" placeholder="Ex: João"
                             class="app-input w-full px-3 py-2.5 rounded-lg text-sm">
                     </div>
@@ -216,11 +241,11 @@
                     </div>
                     <div class="grid grid-cols-2 gap-3.5">
                         <div>
-                            <label class="block text-[11.5px] font-bold uppercase tracking-wider mb-1.5" style="color:var(--app-muted)">Data do empréstimo</label>
+                            <label id="loanDateLabel" class="block text-[11.5px] font-bold uppercase tracking-wider mb-1.5" style="color:var(--app-muted)">Data do empréstimo</label>
                             <input type="date" id="loanDateLent" class="app-input w-full px-3 py-2 rounded-lg text-[13px]">
                         </div>
                         <div>
-                            <label class="block text-[11.5px] font-bold uppercase tracking-wider mb-1.5" style="color:var(--app-muted)">Previsão de volta</label>
+                            <label id="loanReturnLabel" class="block text-[11.5px] font-bold uppercase tracking-wider mb-1.5" style="color:var(--app-muted)">Previsão de volta</label>
                             <input type="date" id="loanExpectedReturn" class="app-input w-full px-3 py-2 rounded-lg text-[13px]">
                         </div>
                     </div>
@@ -240,13 +265,13 @@
             <div class="app-modal rounded-xl shadow-2xl w-full max-w-[380px] max-h-[90vh] flex flex-col overflow-hidden" style="position:relative">
                 <div id="loan-stamp-mark" class="stamp-mark">RECEBIDO</div>
                 <div class="px-5 py-4 border-b flex justify-between items-center flex-shrink-0" style="background:var(--app-bg);border-color:var(--app-border)">
-                    <h3 class="text-[15.5px] font-bold" style="color:var(--app-heading)">Registrar Recebimento</h3>
+                    <h3 id="repaymentTitle" class="text-[15.5px] font-bold" style="color:var(--app-heading)">Registrar Recebimento</h3>
                     <button onclick="closeRepaymentModal()" class="icon-btn hover:text-red-600 transition" style="color:var(--app-muted)" aria-label="Fechar"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13"></path></svg></button>
                 </div>
                 <div class="p-5 flex flex-col gap-4 overflow-y-auto">
                     <p id="repaymentContext" class="text-sm break-words" style="color:var(--app-muted)"></p>
                     <div>
-                        <label class="block text-[11.5px] font-bold uppercase tracking-wider mb-1.5" style="color:var(--app-muted)">Valor recebido</label>
+                        <label id="repaymentAmountLabel" class="block text-[11.5px] font-bold uppercase tracking-wider mb-1.5" style="color:var(--app-muted)">Valor recebido</label>
                         <div class="relative">
                             <span class="absolute left-3.5 top-[10px] font-bold text-sm" style="color:var(--app-primary-dark)">R$</span>
                             <input type="text" id="repaymentAmount" inputmode="numeric" placeholder="0,00"

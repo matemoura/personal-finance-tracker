@@ -36,6 +36,12 @@ public class Loan {
     @Column(name = "expected_return_date")
     private LocalDate expectedReturnDate;
 
+    // LENT = emprestei (a receber); BORROWED = peguei emprestado (a pagar).
+    @Enumerated(EnumType.STRING)
+    @Column(name = "loan_type", nullable = false, length = 10)
+    @Builder.Default
+    private LoanType type = LoanType.LENT;
+
     // true = este empréstimo mexe no saldo acumulado (saída na data emprestada,
     // entrada a cada recebimento). false = legado, já lançado à mão em transações.
     @Column(name = "affects_balance", nullable = false)

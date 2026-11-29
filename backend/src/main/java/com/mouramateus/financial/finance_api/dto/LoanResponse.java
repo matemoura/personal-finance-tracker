@@ -1,5 +1,7 @@
 package com.mouramateus.financial.finance_api.dto;
 
+import com.mouramateus.financial.finance_api.entity.LoanType;
+
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
@@ -14,5 +16,6 @@ public record LoanResponse(
         String status,
         LocalDate dateLent,
         LocalDate expectedReturnDate,
+        LoanType type,
         List<RepaymentResponse> repayments
 ) {}

@@ -7,6 +7,7 @@ import com.mouramateus.financial.finance_api.dto.RepaymentCreateRequest;
 import com.mouramateus.financial.finance_api.dto.RepaymentResponse;
 import com.mouramateus.financial.finance_api.entity.Loan;
 import com.mouramateus.financial.finance_api.entity.LoanRepayment;
+import com.mouramateus.financial.finance_api.entity.LoanType;
 import com.mouramateus.financial.finance_api.entity.User;
 import com.mouramateus.financial.finance_api.repository.LoanRepaymentRepository;
 import com.mouramateus.financial.finance_api.repository.LoanRepository;
@@ -39,6 +40,7 @@ public class LoanService {
                 .amount(request.amount())
                 .dateLent(request.dateLent())
                 .expectedReturnDate(request.expectedReturnDate())
+                .type(request.type() != null ? request.type() : LoanType.LENT)
                 .affectsBalance(true)
                 .user(currentUser())
                 .build();
@@ -60,8 +62,9 @@ public class LoanService {
         BigDecimal remaining = loan.getAmount().subtract(alreadyReturned);
 
         if (request.amount().compareTo(remaining) > 0) {
+            String what = loan.getType() == LoanType.BORROWED ? "pagamento" : "recebimento";
             throw new RuntimeException(
-                    "Valor do recebimento (" + request.amount() + ") é maior que o saldo pendente (" + remaining + ")"
+                    "Valor do " + what + " (" + request.amount() + ") é maior que o saldo pendente (" + remaining + ")"
             );
         }
 
@@ -89,19 +92,33 @@ public class LoanService {
         BigDecimal totalReturned = BigDecimal.ZERO;
         long pendingCount = 0;
 
+        BigDecimal totalBorrowed = BigDecimal.ZERO;
+        BigDecimal totalPaid = BigDecimal.ZERO;
+        long owedCount = 0;
+
         for (Loan loan : loans) {
             BigDecimal returned = sumRepayments(loan);
-            BigDecimal remaining = loan.getAmount().subtract(returned);
+            boolean pending = loan.getAmount().subtract(returned).compareTo(BigDecimal.ZERO) > 0;
 
-            totalLent = totalLent.add(loan.getAmount());
-            totalReturned = totalReturned.add(returned);
-
-            if (remaining.compareTo(BigDecimal.ZERO) > 0) {
-                pendingCount++;
+            if (loan.getType() == LoanType.BORROWED) {
+                totalBorrowed = totalBorrowed.add(loan.getAmount());
+                totalPaid = totalPaid.add(returned);
+                if (pending) {
+                    owedCount++;
+                }
+            } else {
+                totalLent = totalLent.add(loan.getAmount());
+                totalReturned = totalReturned.add(returned);
+                if (pending) {
+                    pendingCount++;
+                }
             }
         }
 
-        return new LoanSummaryResponse(totalLent, totalReturned, totalLent.subtract(totalReturned), pendingCount);
+        return new LoanSummaryResponse(
+                totalLent, totalReturned, totalLent.subtract(totalReturned), pendingCount,
+                totalBorrowed, totalPaid, totalBorrowed.subtract(totalPaid), owedCount
+        );
     }
 
     private Loan findOwned(Long loanId) {
@@ -149,6 +166,7 @@ public class LoanService {
                 status,
                 loan.getDateLent(),
                 loan.getExpectedReturnDate(),
+                loan.getType(),
                 repayments
         );
     }
