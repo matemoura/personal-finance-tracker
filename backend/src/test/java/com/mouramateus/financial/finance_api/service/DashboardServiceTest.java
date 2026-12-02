@@ -112,6 +112,71 @@ class DashboardServiceTest {
 
         assertThat(summary.getTotalExpenses()).isEqualByComparingTo("300.00");
         assertThat(summary.getBalance()).isEqualByComparingTo("1000.00");
+        // a compra está nas despesas do mês, mas a fatura em aberto ainda não saiu do dinheiro
+        assertThat(summary.getPendingInvoicesMonth()).isEqualByComparingTo("300.00");
+        assertThat(summary.getPendingInvoicesTotal()).isEqualByComparingTo("300.00");
+    }
+
+    @Test
+    void getSummary_pendingInvoicesSeparateThisMonthFromOlderOpenInvoices() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        LocalDate end = LocalDate.of(2026, 12, 31);
+        Card nubank = Card.builder().id(5L).user(owner).build();
+        Card c6 = Card.builder().id(6L).user(owner).build();
+
+        Transaction novemberUnpaid = Transaction.builder()
+                .type(CategoryType.EXPENSE).amount(new BigDecimal("200.00")).date(LocalDate.of(2026, 11, 10)).card(nubank).build();
+        Transaction decemberNubank = Transaction.builder()
+                .type(CategoryType.EXPENSE).amount(new BigDecimal("300.00")).date(LocalDate.of(2026, 12, 10)).card(nubank).build();
+        Transaction decemberC6Paid = Transaction.builder()
+                .type(CategoryType.EXPENSE).amount(new BigDecimal("500.00")).date(LocalDate.of(2026, 12, 12)).card(c6).build();
+        Transaction januaryNubank = Transaction.builder()
+                .type(CategoryType.EXPENSE).amount(new BigDecimal("999.00")).date(LocalDate.of(2027, 1, 5)).card(nubank).build();
+        CardInvoicePayment c6Paid = CardInvoicePayment.builder()
+                .card(c6).year(2026).month(12).paidDate(LocalDate.of(2026, 12, 20)).build();
+
+        List<Transaction> all = List.of(novemberUnpaid, decemberNubank, decemberC6Paid, januaryNubank);
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(transactionRepository.findByUser(owner)).thenReturn(all);
+        when(transactionRepository.findByUserAndDateLessThanEqual(owner, end))
+                .thenReturn(List.of(novemberUnpaid, decemberNubank, decemberC6Paid));
+        when(transactionRepository.findByUserAndCardIsNotNull(owner)).thenReturn(all);
+        when(cardInvoicePaymentRepository.findByCardIn(List.of(nubank, c6))).thenReturn(List.of(c6Paid));
+
+        DashboardSummaryResponse summary = dashboardService.getSummary(2026, 12);
+
+        // só a fatura de dezembro da Nubank está em aberto neste mês (a do C6 foi paga)
+        assertThat(summary.getPendingInvoicesMonth()).isEqualByComparingTo("300.00");
+        // até dezembro: a de novembro (200) + a de dezembro da Nubank (300); janeiro fica de fora
+        assertThat(summary.getPendingInvoicesTotal()).isEqualByComparingTo("500.00");
+        // o saldo acumulado já descontou o C6 (pago em 20/12) e nenhuma das em aberto
+        assertThat(summary.getBalance()).isEqualByComparingTo("-500.00");
+    }
+
+    @Test
+    void getSummary_invoicePaidAfterTheViewedMonthStillCountsAsPendingThen() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        LocalDate end = LocalDate.of(2026, 7, 31);
+        Card nubank = Card.builder().id(5L).user(owner).build();
+
+        Transaction cardExpense = Transaction.builder()
+                .type(CategoryType.EXPENSE).amount(new BigDecimal("300.00")).date(LocalDate.of(2026, 7, 10)).card(nubank).build();
+        // paga em agosto: em julho o dinheiro ainda não tinha saído
+        CardInvoicePayment payment = CardInvoicePayment.builder()
+                .card(nubank).year(2026).month(7).paidDate(LocalDate.of(2026, 8, 10)).build();
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(transactionRepository.findByUser(owner)).thenReturn(List.of(cardExpense));
+        when(transactionRepository.findByUserAndDateLessThanEqual(owner, end)).thenReturn(List.of(cardExpense));
+        when(transactionRepository.findByUserAndCardIsNotNull(owner)).thenReturn(List.of(cardExpense));
+        when(cardInvoicePaymentRepository.findByCardIn(List.of(nubank))).thenReturn(List.of(payment));
+
+        DashboardSummaryResponse summary = dashboardService.getSummary(2026, 7);
+
+        // hoje a fatura de julho já está paga...
+        assertThat(summary.getPendingInvoicesMonth()).isEqualByComparingTo("0");
+        // ...mas o saldo acumulado de julho ainda não a tinha descontado
+        assertThat(summary.getPendingInvoicesTotal()).isEqualByComparingTo("300.00");
     }
 
     @Test
@@ -138,6 +203,8 @@ class DashboardServiceTest {
         DashboardSummaryResponse summary = dashboardService.getSummary(2026, 8);
 
         assertThat(summary.getBalance()).isEqualByComparingTo("700.00");
+        assertThat(summary.getPendingInvoicesMonth()).isEqualByComparingTo("0");
+        assertThat(summary.getPendingInvoicesTotal()).isEqualByComparingTo("0");
     }
 
     @Test

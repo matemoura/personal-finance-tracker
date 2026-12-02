@@ -172,11 +172,18 @@
                 </a>
                 <div class="app-card-dark px-5 py-[18px]">
                     <div class="flex justify-between items-center">
-                        <span class="text-xs font-semibold" style="color:#9fb8a6">Saldo do mês</span>
+                        <span id="month-balance-label" class="text-xs font-semibold" style="color:#9fb8a6">Saldo do mês</span>
                         <span id="saved-badge" class="hidden text-[11px] font-bold text-white px-2 py-[3px] rounded-full" style="background:rgba(255,255,255,.14)"></span>
                     </div>
                     <div id="month-balance" class="money-lg text-[26px] font-extrabold tracking-tight text-white mt-1.5">R$ 0,00</div>
                     <div class="text-[11.5px] mt-0.5" style="color:#8fac97" title="Dinheiro real na conta: compras no cartão só entram aqui quando a fatura é paga.">Saldo acumulado: <span id="total-balance" class="money">R$ 0,00</span></div>
+                    <div id="pending-invoices-note" class="text-[11px] mt-0.5" style="color:#8fac97">&nbsp;</div>
+                    <div class="balance-view-toggle mt-2.5" role="group" aria-label="Visão do saldo">
+                        <button type="button" data-balance-view="CURRENT" onclick="setBalanceView('CURRENT')"
+                            title="O que você tem de verdade hoje: compras no cartão só saem quando a fatura é paga.">Atual</button>
+                        <button type="button" data-balance-view="PROJECTED" onclick="setBalanceView('PROJECTED')"
+                            title="Como ficam os saldos se você pagar todas as faturas de cartão em aberto.">Faturas pagas</button>
+                    </div>
                     <div class="mt-3 h-1.5 rounded-full" style="background:rgba(255,255,255,.15)">
                         <div id="saved-bar" class="h-1.5 rounded-full transition-all" style="width:0%;background:#7fc4a3"></div>
                     </div>

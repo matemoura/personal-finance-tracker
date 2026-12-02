@@ -820,6 +820,9 @@ function formatCurrency(value) {
 // pro valor final sem animação se o usuário preferir menos movimento.
 function animateCount(el, value, prefix = "R$ ") {
   if (!el) return;
+  // Uma contagem nova cancela a anterior no mesmo elemento (ex.: alternar o
+  // seletor de saldo no meio da animação), senão as duas escreveriam juntas.
+  const token = (el._countToken = (el._countToken || 0) + 1);
   if (valuesHidden) {
     el.textContent = `${prefix}••••`;
     return;
@@ -833,6 +836,7 @@ function animateCount(el, value, prefix = "R$ ") {
   const start = performance.now();
 
   function tick(now) {
+    if (el._countToken !== token) return;
     const p = Math.min(1, (now - start) / duration);
     const eased = 1 - Math.pow(1 - p, 3);
     const current = value * eased;

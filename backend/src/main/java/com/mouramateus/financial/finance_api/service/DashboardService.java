@@ -3,6 +3,7 @@ package com.mouramateus.financial.finance_api.service;
 import com.mouramateus.financial.finance_api.dto.DashboardSummaryResponse;
 import com.mouramateus.financial.finance_api.dto.ExpensesByCategoryResponse;
 import com.mouramateus.financial.finance_api.entity.Card;
+import com.mouramateus.financial.finance_api.entity.CardInvoicePayment;
 import com.mouramateus.financial.finance_api.entity.CategoryType;
 import com.mouramateus.financial.finance_api.entity.Transaction;
 import com.mouramateus.financial.finance_api.entity.User;
@@ -20,6 +21,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Predicate;
@@ -59,8 +61,61 @@ public class DashboardService {
         BigDecimal expense = sumWhere(periodTransactions, t -> t.getType() == CategoryType.EXPENSE);
 
         BigDecimal accumulatedBalance = calculateCashBalance(user, target.atEndOfMonth());
+        PendingInvoices pending = pendingInvoices(user, target);
 
-        return new DashboardSummaryResponse(income, expense, accumulatedBalance);
+        return new DashboardSummaryResponse(income, expense, accumulatedBalance, pending.month(), pending.untilMonth());
+    }
+
+    private record PendingInvoices(BigDecimal month, BigDecimal untilMonth) {
+    }
+
+    /**
+     * Quanto das despesas de cartão ainda não saiu do dinheiro, para a tela
+     * poder mostrar o saldo de hoje e o saldo "com as faturas pagas".
+     *
+     * month: compras do mês pedido cuja fatura não tem pagamento nenhum (o
+     * estado de agora, mesmo que o pagamento seja de outra data).
+     *
+     * untilMonth: faturas de todos os meses até o pedido que ainda não tinham
+     * sido pagas no fim dele (sem pagamento ou pagas só depois) — exatamente o
+     * que o saldo acumulado, que desconta a fatura na data do pagamento, ainda
+     * não descontou.
+     */
+    private PendingInvoices pendingInvoices(User user, YearMonth target) {
+        List<Transaction> cardExpenses = transactionRepository.findByUserAndCardIsNotNull(user).stream()
+                .filter(t -> t.getType() == CategoryType.EXPENSE)
+                .toList();
+
+        if (cardExpenses.isEmpty()) {
+            return new PendingInvoices(BigDecimal.ZERO, BigDecimal.ZERO);
+        }
+
+        List<Card> cards = cardExpenses.stream().map(Transaction::getCard).distinct().toList();
+
+        // fatura (cartão + mês) -> data do pagamento mais antiga
+        Map<String, LocalDate> paidOn = new HashMap<>();
+        for (CardInvoicePayment payment : cardInvoicePaymentRepository.findByCardIn(cards)) {
+            String key = payment.getCard().getId() + "-" + YearMonth.of(payment.getYear(), payment.getMonth());
+            paidOn.merge(key, payment.getPaidDate(), (a, b) -> a.isBefore(b) ? a : b);
+        }
+
+        LocalDate end = target.atEndOfMonth();
+        BigDecimal month = BigDecimal.ZERO;
+        BigDecimal untilMonth = BigDecimal.ZERO;
+
+        for (Transaction t : cardExpenses) {
+            YearMonth period = CardBilling.periodOf(t);
+            LocalDate paid = paidOn.get(t.getCard().getId() + "-" + period);
+
+            if (period.equals(target) && paid == null) {
+                month = month.add(t.getAmount());
+            }
+            if (!period.isAfter(target) && (paid == null || paid.isAfter(end))) {
+                untilMonth = untilMonth.add(t.getAmount());
+            }
+        }
+
+        return new PendingInvoices(month, untilMonth);
     }
 
     // Uma parcela pode ter a mesma data real de qualquer parcela anterior mas

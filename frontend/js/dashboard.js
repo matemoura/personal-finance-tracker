@@ -261,32 +261,90 @@ async function loadDashboard() {
 
         const income = data.totalIncome || 0;
         const expense = data.totalExpenses || 0;
-        const balance = data.balance || 0;
-        const monthBalance = income - expense;
 
         animateCount(document.getElementById("total-income"), income);
         animateCount(document.getElementById("total-expense"), expense);
-        animateCount(document.getElementById("month-balance"), monthBalance);
-        animateCount(document.getElementById("total-balance"), balance);
 
         const prevName = MONTHS_LONG[prev.month - 1];
         renderVariationBadge("income-badge", "income-vs", income, prevData ? prevData.totalIncome : null, prevName, true);
         renderVariationBadge("expense-badge", "expense-vs", expense, prevData ? prevData.totalExpenses : null, prevName, false);
 
-        const savedBadge = document.getElementById("saved-badge");
-        const savedBar = document.getElementById("saved-bar");
-        if (income > 0) {
-            const pct = Math.max(0, Math.min(100, Math.round((monthBalance / income) * 100)));
-            savedBadge.textContent = `${pct}% poupado`;
-            savedBadge.classList.remove("hidden");
-            savedBar.style.width = `${pct}%`;
-        } else {
-            savedBadge.classList.add("hidden");
-            savedBar.style.width = "0%";
-        }
+        lastSummary = data;
+        renderBalanceCard();
 
     } catch (error) {
         console.error("Erro ao carregar dashboard:", error);
+    }
+}
+
+// ---------- Saldo: atual x com as faturas pagas ----------
+// "Atual" = o que existe de verdade hoje: compra no cartão só sai do dinheiro
+// quando a fatura é paga. "Faturas pagas" = como os saldos ficam se todas as
+// faturas em aberto forem pagas. A escolha fica salva no navegador.
+let lastSummary = null;
+
+function getBalanceView() {
+    try {
+        return localStorage.getItem("balanceView") === "PROJECTED" ? "PROJECTED" : "CURRENT";
+    } catch (e) {
+        return "CURRENT";
+    }
+}
+
+function setBalanceView(view) {
+    try {
+        localStorage.setItem("balanceView", view);
+    } catch (e) { /* sem armazenamento: vale só nesta visita */ }
+    renderBalanceCard(view);
+}
+
+function renderBalanceCard(viewOverride) {
+    if (!lastSummary) return;
+    const view = viewOverride || getBalanceView();
+    const projected = view === "PROJECTED";
+
+    const income = lastSummary.totalIncome || 0;
+    const expense = lastSummary.totalExpenses || 0;
+    const balance = lastSummary.balance || 0;
+    const pendingMonth = lastSummary.pendingInvoicesMonth || 0;
+    const pendingTotal = lastSummary.pendingInvoicesTotal || 0;
+
+    // As despesas do mês já incluem as compras no cartão. Na visão atual, a
+    // parte cuja fatura ainda não foi paga volta para o saldo.
+    const monthBalance = projected ? income - expense : income - expense + pendingMonth;
+    const accumulated = projected ? balance - pendingTotal : balance;
+
+    animateCount(document.getElementById("month-balance"), monthBalance);
+    animateCount(document.getElementById("total-balance"), accumulated);
+
+    document.getElementById("month-balance-label").textContent =
+        projected ? "Saldo do mês · faturas pagas" : "Saldo do mês";
+
+    const note = document.getElementById("pending-invoices-note");
+    if (pendingTotal > 0) {
+        note.textContent = projected
+            ? `Já descontando R$ ${formatCurrency(pendingTotal)} de faturas em aberto`
+            : `R$ ${formatCurrency(pendingTotal)} em faturas em aberto, ainda não descontadas`;
+    } else {
+        note.textContent = "Sem faturas de cartão em aberto";
+    }
+
+    document.querySelectorAll(".balance-view-toggle button").forEach(btn => {
+        const active = btn.dataset.balanceView === view;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", String(active));
+    });
+
+    const savedBadge = document.getElementById("saved-badge");
+    const savedBar = document.getElementById("saved-bar");
+    if (income > 0) {
+        const pct = Math.max(0, Math.min(100, Math.round((monthBalance / income) * 100)));
+        savedBadge.textContent = `${pct}% poupado`;
+        savedBadge.classList.remove("hidden");
+        savedBar.style.width = `${pct}%`;
+    } else {
+        savedBadge.classList.add("hidden");
+        savedBar.style.width = "0%";
     }
 }
 

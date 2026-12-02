@@ -98,6 +98,15 @@ body { background: var(--app-bg); color: var(--app-text); }
 /* ---------- Superfícies ---------- */
 .app-card { background: var(--app-surface); border: 1px solid var(--app-border); border-radius: 14px; box-shadow: 0 1px 2px rgba(15,23,42,.03); }
 .app-card-dark { background: var(--app-sidebar); border-radius: 14px; color: #e2ece4; }
+
+/* Seletor "Atual / Faturas pagas" do card de saldo (fundo escuro) */
+.balance-view-toggle { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: rgba(255,255,255,.1); }
+.balance-view-toggle button {
+  padding: 3px 10px; border-radius: 7px; font-size: 11px; font-weight: 600;
+  color: #9fb8a6; background: transparent; cursor: pointer; transition: background .15s, color .15s;
+}
+.balance-view-toggle button:hover { color: #fff; }
+.balance-view-toggle button.is-active { background: rgba(255,255,255,.2); color: #fff; }
 .app-modal { background: var(--app-surface); }
 
 /* ---------- Botões ---------- */
