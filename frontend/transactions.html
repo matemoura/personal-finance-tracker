@@ -262,9 +262,14 @@
                     </div>
                     <div>
                         <label class="block text-[11.5px] font-bold uppercase tracking-wider mb-1.5" style="color:var(--app-muted)">Categoria</label>
-                        <select id="categoryId" class="app-select w-full px-3 py-[9px] rounded-lg text-[13px]">
-                            <option value="" disabled selected>Selecione...</option>
-                        </select>
+                        <div class="flex gap-2">
+                            <select id="categoryId" class="app-select flex-1 px-3 py-[9px] rounded-lg text-[13px]">
+                                <option value="" disabled selected>Selecione...</option>
+                            </select>
+                            <button onclick="openCategoryModal()" aria-label="Nova categoria"
+                                class="icon-btn transition hover:bg-[var(--app-soft-hover)]"
+                                style="background:var(--app-soft);color:var(--app-primary-dark)"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M8 2.5v11M2.5 8h11"></path></svg></button>
+                        </div>
                     </div>
                     <div id="cardFieldRow">
                         <label class="block text-[11.5px] font-bold uppercase tracking-wider mb-1.5" style="color:var(--app-muted)">Cartão (opcional)</label>
@@ -295,6 +300,24 @@
                     </div>
                     <button id="saveTransactionBtn" onclick="createTransaction()"
                         class="app-button w-full font-bold text-sm py-3 rounded-lg transition mt-1">Salvar Transação</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="categoryModal" class="fixed inset-0 hidden flex items-center justify-center z-50 p-4"
+            style="background:rgba(30,41,59,.55)">
+            <div class="app-modal rounded-xl shadow-2xl w-80 max-h-[90vh] overflow-y-auto p-5">
+                <h3 class="text-[15.5px] font-bold mb-4" style="color:var(--app-heading)">Nova Categoria</h3>
+                <input type="text" id="catName" placeholder="Nome" class="app-input w-full mb-3 px-3 py-2.5 rounded-lg text-sm">
+                <input type="text" id="catIcon" placeholder="Ícone (ex: 🛒)" class="app-input w-full mb-3 px-3 py-2.5 rounded-lg text-sm">
+                <select id="catType" class="app-select w-full mb-4 px-3 py-[9px] rounded-lg text-[13px]">
+                    <option value="EXPENSE">Despesa</option>
+                    <option value="INCOME">Receita</option>
+                </select>
+                <div class="flex gap-2">
+                    <button onclick="createCategory()" class="app-button flex-1 py-2.5 rounded-lg font-bold text-sm transition">Criar</button>
+                    <button onclick="closeCategoryModal()"
+                        class="app-button-ghost flex-1 py-2.5 rounded-lg font-bold text-sm transition">Cancelar</button>
                 </div>
             </div>
         </div>

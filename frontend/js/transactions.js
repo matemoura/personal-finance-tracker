@@ -895,6 +895,67 @@ function closeModal() {
     document.getElementById("modal").classList.add("hidden");
 }
 
+// Abre já no tipo escolhido na transação (despesa/receita), que é o que quase
+// sempre se quer ao criar uma categoria a partir daqui.
+function openCategoryModal() {
+    document.getElementById("categoryModal").classList.remove("hidden");
+    clearFieldErrors(["catName"]);
+    document.getElementById("catName").value = "";
+    document.getElementById("catIcon").value = "";
+    document.getElementById("catType").value = document.getElementById("type").value;
+}
+
+function closeCategoryModal() {
+    document.getElementById("categoryModal").classList.add("hidden");
+}
+
+async function createCategory() {
+    const name = document.getElementById("catName").value.trim();
+    const type = document.getElementById("catType").value;
+    const icon = document.getElementById("catIcon").value || "📃";
+
+    const isDuplicate = !!name && allCategories.some(c =>
+        c.type === type && c.name.trim().toLowerCase() === name.toLowerCase()
+    );
+
+    const isValid = validateFields([
+        {
+            id: "catName",
+            valid: !!name && !isDuplicate,
+            message: !name ? "Digite um nome para a categoria." : "Você já tem uma categoria com esse nome."
+        }
+    ]);
+    if (!isValid) return;
+
+    try {
+        const response = await apiFetch(`/api/categories`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name, type, icon })
+        });
+
+        if (response.ok) {
+            const created = await response.json();
+            showToast("Categoria criada com sucesso!", "success");
+            closeCategoryModal();
+            await loadCategories();
+
+            // Deixa a categoria nova já selecionada na transação em andamento.
+            document.getElementById("type").value = type;
+            filterCategoriesByType();
+            if (created && created.id != null) {
+                document.getElementById("categoryId").value = created.id;
+            }
+        } else {
+            const err = await response.json();
+            showToast(err.message || "Erro ao criar categoria.", "error");
+        }
+    } catch (error) {
+        console.error("Erro:", error);
+        showToast("Erro de conexão.", "error");
+    }
+}
+
 function filterCategoriesByType() {
     const selectedType = document.getElementById("type").value;
     const select = document.getElementById("categoryId");
