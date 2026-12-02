@@ -14,5 +14,7 @@ public record LoanCreateRequest(
         @NotNull @Positive BigDecimal amount,
         @NotNull LocalDate dateLent,
         LocalDate expectedReturnDate,
-        LoanType type // opcional: sem valor, assume LENT (emprestei)
+        LoanType type,        // opcional: sem valor, assume LENT (emprestei)
+        Long billId,          // opcional, só BORROWED: conta a pagar que o empréstimo ajudou a pagar
+        Long transactionId    // opcional, só BORROWED: transação de despesa (não combina com billId)
 ) {}

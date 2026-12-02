@@ -42,6 +42,18 @@ public class Loan {
     @Builder.Default
     private LoanType type = LoanType.LENT;
 
+    // Despesa que este empréstimo (BORROWED) ajudou a pagar: uma conta a pagar
+    // ou uma transação, no máximo uma delas. Só informativo, não muda o saldo.
+    @ManyToOne
+    @JoinColumn(name = "bill_id")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private Bill bill;
+
+    @ManyToOne
+    @JoinColumn(name = "transaction_id")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private Transaction transaction;
+
     // true = este empréstimo mexe no saldo acumulado (saída na data emprestada,
     // entrada a cada recebimento). false = legado, já lançado à mão em transações.
     @Column(name = "affects_balance", nullable = false)

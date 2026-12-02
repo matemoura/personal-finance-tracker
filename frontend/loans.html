@@ -254,6 +254,13 @@
                         <input type="text" id="loanDescription" placeholder="Ex: Ajuda com o aluguel"
                             class="app-input w-full px-3 py-2.5 rounded-lg text-sm">
                     </div>
+                    <div id="loanExpenseLinkBlock" class="hidden">
+                        <label class="block text-[11.5px] font-bold uppercase tracking-wider mb-1.5" style="color:var(--app-muted)">Pagou qual despesa? (opcional)</label>
+                        <select id="loanLinkedExpense" class="app-select w-full px-3 py-[9px] rounded-lg text-[13px]">
+                            <option value="">Nenhuma</option>
+                        </select>
+                        <p class="text-xs mt-1.5" style="color:var(--app-muted)">Use quando pegou o dinheiro para completar um pagamento. O saldo não muda: é só para mostrar de onde veio o valor.</p>
+                    </div>
                     <button onclick="createLoan()"
                         class="app-button w-full font-bold text-sm py-3 rounded-lg transition mt-1">Salvar Empréstimo</button>
                 </div>

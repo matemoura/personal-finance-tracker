@@ -355,12 +355,18 @@ function renderLoans() {
         const loanType = loan.type || "LENT";
         const texts = loanTexts(loanType);
 
+        // despesa que este empréstimo ajudou a pagar (só nos que peguei)
+        const linked = loan.linkedExpense;
+        const linkedNote = linked
+            ? `<div class="text-[11px] font-medium mt-0.5">Pagou: ${escapeHtml(linked.description)} (${linked.kind === "BILL" ? "conta" : "despesa"} de R$ ${formatCurrency(linked.amount)})</div>`
+            : "";
+
         tr.innerHTML = `
             <td class="px-[18px] py-[13px] font-semibold" style="color:var(--app-heading)">
                 ${escapeHtml(loan.personName)}
                 <span class="category-pill ml-1.5 align-middle text-[10.5px] font-bold px-[7px] py-[2px] rounded-xl whitespace-nowrap">${texts.badge}</span>
             </td>
-            <td class="px-[18px] py-[13px]" style="color:var(--app-muted)">${escapeHtml(loan.description) || '-'}</td>
+            <td class="px-[18px] py-[13px]" style="color:var(--app-muted)">${escapeHtml(loan.description) || '-'}${linkedNote}</td>
             <td class="px-[18px] py-[13px] whitespace-nowrap" style="color:var(--app-muted)">${formatDate(loan.dateLent)}</td>
             <td class="money px-[18px] py-[13px] text-right font-bold whitespace-nowrap" style="color:var(--app-heading)">R$ ${formatCurrency(loan.amount)}</td>
             <td class="money px-[18px] py-[13px] text-right font-bold whitespace-nowrap" style="color:${isPaid ? 'var(--app-success)' : 'var(--app-danger)'}">R$ ${formatCurrency(loan.remaining)}</td>
@@ -393,10 +399,83 @@ function setLoanType(type) {
     document.getElementById("loanDateLabel").textContent = texts.date;
     document.getElementById("loanReturnLabel").textContent = texts.returnDate;
     document.getElementById("loanPersonName").placeholder = type === "BORROWED" ? "Ex: Maria" : "Ex: João";
+
+    // Só dinheiro que peguei emprestado pode ser ligado a uma despesa.
+    const block = document.getElementById("loanExpenseLinkBlock");
+    block.classList.toggle("hidden", type !== "BORROWED");
+    if (type === "BORROWED") loadExpenseOptions();
+}
+
+// Opções do campo "Pagou qual despesa?": contas ainda não pagas e despesas
+// lançadas neste mês e no anterior. Contas já pagas ficam de fora porque
+// viram uma transação (que já aparece na lista).
+let expenseOptionsLoaded = false;
+
+async function loadExpenseOptions() {
+    if (expenseOptionsLoaded) return;
+    expenseOptionsLoaded = true;
+
+    const select = document.getElementById("loanLinkedExpense");
+    const now = new Date();
+    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+
+    try {
+        const [billsRes, thisMonthRes, prevMonthRes] = await Promise.all([
+            apiFetch("/api/bills"),
+            apiFetch(`/api/transactions?year=${now.getFullYear()}&month=${now.getMonth() + 1}&type=EXPENSE`),
+            apiFetch(`/api/transactions?year=${prev.getFullYear()}&month=${prev.getMonth() + 1}&type=EXPENSE`)
+        ]);
+
+        const bills = billsRes.ok ? (await billsRes.json()).filter(b => !b.paid) : [];
+        const transactions = [].concat(
+            thisMonthRes.ok ? await thisMonthRes.json() : [],
+            prevMonthRes.ok ? await prevMonthRes.json() : []);
+        transactions.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+        if (bills.length > 0) {
+            const group = document.createElement("optgroup");
+            group.label = "Contas a pagar";
+            bills.forEach(b => {
+                const option = document.createElement("option");
+                option.value = `BILL:${b.id}`;
+                option.text = `${b.description} · vence ${formatDate(b.dueDate)} · R$ ${formatCurrency(b.amount)}`;
+                group.appendChild(option);
+            });
+            select.appendChild(group);
+        }
+
+        if (transactions.length > 0) {
+            const group = document.createElement("optgroup");
+            group.label = "Despesas lançadas";
+            transactions.forEach(t => {
+                const option = document.createElement("option");
+                option.value = `TX:${t.id}`;
+                option.text = `${t.description} · ${formatDate(t.date)} · R$ ${formatCurrency(t.amount)}`;
+                group.appendChild(option);
+            });
+            select.appendChild(group);
+        }
+    } catch (error) {
+        console.error("Erro ao carregar despesas para vincular:", error);
+        expenseOptionsLoaded = false;
+    }
+}
+
+// "BILL:12" -> { billId: 12 }, "TX:34" -> { transactionId: 34 }, "" -> {}
+function readLinkedExpense() {
+    if (currentLoanType !== "BORROWED") return {};
+    const value = document.getElementById("loanLinkedExpense").value;
+    const [kind, id] = value.split(":");
+    if (kind === "BILL") return { billId: Number(id) };
+    if (kind === "TX") return { transactionId: Number(id) };
+    return {};
 }
 
 function openLoanModal() {
     document.getElementById("loanModal").classList.remove("hidden");
+    // as despesas disponíveis mudam com o tempo: recarrega a cada abertura
+    document.getElementById("loanLinkedExpense").innerHTML = '<option value="">Nenhuma</option>';
+    expenseOptionsLoaded = false;
     // abre já no tipo que o usuário está filtrando, senão em "Emprestei"
     setLoanType(currentTypeFilter === "BORROWED" ? "BORROWED" : "LENT");
     clearFieldErrors(["loanPersonName", "loanAmount", "loanDateLent"]);
@@ -429,7 +508,7 @@ async function createLoan() {
         const response = await apiFetch("/api/loans", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ personName, description, amount, dateLent, expectedReturnDate, type: currentLoanType })
+            body: JSON.stringify({ personName, description, amount, dateLent, expectedReturnDate, type: currentLoanType, ...readLinkedExpense() })
         });
 
         if (response.ok) {

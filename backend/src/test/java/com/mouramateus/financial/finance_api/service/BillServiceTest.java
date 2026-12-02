@@ -7,10 +7,13 @@ import com.mouramateus.financial.finance_api.dto.BillUpdateRequest;
 import com.mouramateus.financial.finance_api.entity.Bill;
 import com.mouramateus.financial.finance_api.entity.Category;
 import com.mouramateus.financial.finance_api.entity.CategoryType;
+import com.mouramateus.financial.finance_api.entity.Loan;
+import com.mouramateus.financial.finance_api.entity.LoanType;
 import com.mouramateus.financial.finance_api.entity.Transaction;
 import com.mouramateus.financial.finance_api.entity.User;
 import com.mouramateus.financial.finance_api.repository.BillRepository;
 import com.mouramateus.financial.finance_api.repository.CategoryRepository;
+import com.mouramateus.financial.finance_api.repository.LoanRepository;
 import com.mouramateus.financial.finance_api.repository.TransactionRepository;
 import com.mouramateus.financial.finance_api.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -46,13 +49,16 @@ class BillServiceTest {
     @Mock
     private TransactionRepository transactionRepository;
 
+    @Mock
+    private LoanRepository loanRepository;
+
     private BillService billService;
 
     private static final String EMAIL = "owner@test.com";
 
     @BeforeEach
     void setUp() {
-        billService = new BillService(billRepository, userRepository, categoryRepository, transactionRepository);
+        billService = new BillService(billRepository, userRepository, categoryRepository, transactionRepository, loanRepository);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(EMAIL, null)
         );
@@ -127,6 +133,37 @@ class BillServiceTest {
 
         assertThat(result).hasSize(1);
         assertThat(result.get(0).status()).isEqualTo("OVERDUE");
+        assertThat(result.get(0).borrowedAmount()).isEqualByComparingTo("0");
+        assertThat(result.get(0).borrowedFrom()).isNull();
+    }
+
+    @Test
+    void listMine_showsHowMuchCameFromLinkedBorrowedLoans() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        Category category = Category.builder().id(10L).user(owner).type(CategoryType.EXPENSE).name("Moradia").build();
+        Bill bill = Bill.builder().id(1L).description("Aluguel").amount(new BigDecimal("1500.00"))
+                .dueDate(LocalDate.now().plusDays(3)).paid(false).category(category).user(owner).build();
+        Bill otherBill = Bill.builder().id(2L).description("Luz").amount(new BigDecimal("200.00"))
+                .dueDate(LocalDate.now().plusDays(5)).paid(false).category(category).user(owner).build();
+
+        Loan fromMaria = Loan.builder().id(1L).user(owner).personName("Maria").type(LoanType.BORROWED)
+                .amount(new BigDecimal("400.00")).bill(bill).build();
+        Loan fromJoao = Loan.builder().id(2L).user(owner).personName("João").type(LoanType.BORROWED)
+                .amount(new BigDecimal("100.00")).bill(bill).build();
+        // emprestei dinheiro a alguém: não financia a conta, mesmo com vínculo
+        Loan lent = Loan.builder().id(3L).user(owner).personName("Ana").type(LoanType.LENT)
+                .amount(new BigDecimal("999.00")).bill(bill).build();
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(billRepository.findByUserOrderByDueDateAsc(owner)).thenReturn(java.util.List.of(bill, otherBill));
+        when(loanRepository.findByUserOrderByDateLentDesc(owner)).thenReturn(java.util.List.of(fromMaria, fromJoao, lent));
+
+        var result = billService.listMine();
+
+        assertThat(result.get(0).borrowedAmount()).isEqualByComparingTo("500.00");
+        assertThat(result.get(0).borrowedFrom()).isEqualTo("Maria, João");
+        assertThat(result.get(1).borrowedAmount()).isEqualByComparingTo("0");
+        assertThat(result.get(1).borrowedFrom()).isNull();
     }
 
     @Test

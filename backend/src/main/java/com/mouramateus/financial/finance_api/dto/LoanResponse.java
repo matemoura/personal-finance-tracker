@@ -17,5 +17,6 @@ public record LoanResponse(
         LocalDate dateLent,
         LocalDate expectedReturnDate,
         LoanType type,
+        LinkedExpenseResponse linkedExpense,
         List<RepaymentResponse> repayments
 ) {}

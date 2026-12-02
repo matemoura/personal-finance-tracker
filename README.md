@@ -16,7 +16,7 @@ Rastreador de finanças pessoais: transações, contas a pagar, empréstimos ent
 - Transações de receita/despesa, com compras parceladas no cartão (cada parcela cai automaticamente na fatura certa, considerando o dia de fechamento do cartão)
 - Cartões de crédito: fatura por competência, pagamento de fatura
 - Contas a pagar com vencimento e lembretes
-- Empréstimos entre pessoas: dinheiro emprestado (a receber) ou pego emprestado (a pagar), recebimentos/pagamentos parciais, status
+- Empréstimos entre pessoas: dinheiro emprestado (a receber) ou pego emprestado (a pagar), recebimentos/pagamentos parciais, status; o dinheiro pego emprestado pode ser vinculado à conta ou despesa que ajudou a pagar
 - Dashboard com resumo do mês, evolução de saldo e despesas por categoria
 - Relatórios mensais exportáveis em PDF e Excel
 - Categorias personalizadas por usuário

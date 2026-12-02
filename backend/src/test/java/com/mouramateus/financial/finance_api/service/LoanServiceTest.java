@@ -4,12 +4,17 @@ import com.mouramateus.financial.finance_api.dto.LoanCreateRequest;
 import com.mouramateus.financial.finance_api.dto.LoanResponse;
 import com.mouramateus.financial.finance_api.dto.LoanSummaryResponse;
 import com.mouramateus.financial.finance_api.dto.RepaymentCreateRequest;
+import com.mouramateus.financial.finance_api.entity.Bill;
+import com.mouramateus.financial.finance_api.entity.CategoryType;
 import com.mouramateus.financial.finance_api.entity.Loan;
 import com.mouramateus.financial.finance_api.entity.LoanRepayment;
 import com.mouramateus.financial.finance_api.entity.LoanType;
+import com.mouramateus.financial.finance_api.entity.Transaction;
 import com.mouramateus.financial.finance_api.entity.User;
+import com.mouramateus.financial.finance_api.repository.BillRepository;
 import com.mouramateus.financial.finance_api.repository.LoanRepaymentRepository;
 import com.mouramateus.financial.finance_api.repository.LoanRepository;
+import com.mouramateus.financial.finance_api.repository.TransactionRepository;
 import com.mouramateus.financial.finance_api.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -42,13 +47,20 @@ class LoanServiceTest {
     @Mock
     private UserRepository userRepository;
 
+    @Mock
+    private BillRepository billRepository;
+
+    @Mock
+    private TransactionRepository transactionRepository;
+
     private LoanService loanService;
 
     private static final String EMAIL = "owner@test.com";
 
     @BeforeEach
     void setUp() {
-        loanService = new LoanService(loanRepository, loanRepaymentRepository, userRepository);
+        loanService = new LoanService(loanRepository, loanRepaymentRepository, userRepository,
+                billRepository, transactionRepository);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(EMAIL, null)
         );
@@ -62,7 +74,7 @@ class LoanServiceTest {
     @Test
     void create_savesLoanWithStatusPending() {
         User owner = User.builder().id(1L).email(EMAIL).build();
-        LoanCreateRequest request = new LoanCreateRequest("João", "Almoço", new BigDecimal("100.00"), LocalDate.now(), null, null);
+        LoanCreateRequest request = new LoanCreateRequest("João", "Almoço", new BigDecimal("100.00"), LocalDate.now(), null, null, null, null);
 
         when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
         when(loanRepository.save(any(Loan.class))).thenAnswer(inv -> {
@@ -86,7 +98,7 @@ class LoanServiceTest {
     void create_borrowedKeepsTypeBorrowed() {
         User owner = User.builder().id(1L).email(EMAIL).build();
         LoanCreateRequest request = new LoanCreateRequest(
-                "Maria", null, new BigDecimal("300.00"), LocalDate.now(), null, LoanType.BORROWED);
+                "Maria", null, new BigDecimal("300.00"), LocalDate.now(), null, LoanType.BORROWED, null, null);
 
         when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
         when(loanRepository.save(any(Loan.class))).thenAnswer(inv -> inv.getArgument(0));
@@ -95,6 +107,106 @@ class LoanServiceTest {
 
         assertThat(result.type()).isEqualTo(LoanType.BORROWED);
         assertThat(result.status()).isEqualTo("PENDING");
+    }
+
+    @Test
+    void create_borrowedLinkedToOwnBill_returnsTheLinkedExpense() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        Bill bill = Bill.builder().id(7L).user(owner).description("Aluguel").amount(new BigDecimal("1500.00")).build();
+        LoanCreateRequest request = new LoanCreateRequest(
+                "Maria", null, new BigDecimal("400.00"), LocalDate.now(), null, LoanType.BORROWED, 7L, null);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(billRepository.findById(7L)).thenReturn(Optional.of(bill));
+        when(loanRepository.save(any(Loan.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        LoanResponse result = loanService.create(request);
+
+        assertThat(result.linkedExpense().kind()).isEqualTo("BILL");
+        assertThat(result.linkedExpense().id()).isEqualTo(7L);
+        assertThat(result.linkedExpense().description()).isEqualTo("Aluguel");
+        // o vínculo é só informativo: o valor do empréstimo continua o que foi informado
+        assertThat(result.amount()).isEqualByComparingTo("400.00");
+    }
+
+    @Test
+    void create_borrowedLinkedToOwnExpenseTransaction_returnsTheLinkedExpense() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        Transaction tx = Transaction.builder().id(9L).user(owner).type(CategoryType.EXPENSE)
+                .description("Mercado").amount(new BigDecimal("300.00")).build();
+        LoanCreateRequest request = new LoanCreateRequest(
+                "Maria", null, new BigDecimal("100.00"), LocalDate.now(), null, LoanType.BORROWED, null, 9L);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(transactionRepository.findById(9L)).thenReturn(Optional.of(tx));
+        when(loanRepository.save(any(Loan.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        LoanResponse result = loanService.create(request);
+
+        assertThat(result.linkedExpense().kind()).isEqualTo("TRANSACTION");
+        assertThat(result.linkedExpense().id()).isEqualTo(9L);
+    }
+
+    @Test
+    void create_linkOnLentLoan_isRejected() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        LoanCreateRequest request = new LoanCreateRequest(
+                "João", null, new BigDecimal("100.00"), LocalDate.now(), null, LoanType.LENT, 7L, null);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+
+        assertThatThrownBy(() -> loanService.create(request))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("que você pegou");
+        verify(loanRepository, never()).save(any());
+    }
+
+    @Test
+    void create_linkToBothBillAndTransaction_isRejected() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        LoanCreateRequest request = new LoanCreateRequest(
+                "Maria", null, new BigDecimal("100.00"), LocalDate.now(), null, LoanType.BORROWED, 7L, 9L);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+
+        assertThatThrownBy(() -> loanService.create(request))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("não às duas");
+        verify(loanRepository, never()).save(any());
+    }
+
+    @Test
+    void create_linkToBillOfAnotherUser_isRejected() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        User other = User.builder().id(2L).build();
+        Bill bill = Bill.builder().id(7L).user(other).description("Aluguel").amount(new BigDecimal("1500.00")).build();
+        LoanCreateRequest request = new LoanCreateRequest(
+                "Maria", null, new BigDecimal("100.00"), LocalDate.now(), null, LoanType.BORROWED, 7L, null);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(billRepository.findById(7L)).thenReturn(Optional.of(bill));
+
+        assertThatThrownBy(() -> loanService.create(request))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("Acesso negado");
+        verify(loanRepository, never()).save(any());
+    }
+
+    @Test
+    void create_linkToIncomeTransaction_isRejected() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        Transaction income = Transaction.builder().id(9L).user(owner).type(CategoryType.INCOME)
+                .description("Salário").amount(new BigDecimal("3000.00")).build();
+        LoanCreateRequest request = new LoanCreateRequest(
+                "Maria", null, new BigDecimal("100.00"), LocalDate.now(), null, LoanType.BORROWED, null, 9L);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(transactionRepository.findById(9L)).thenReturn(Optional.of(income));
+
+        assertThatThrownBy(() -> loanService.create(request))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("despesa");
+        verify(loanRepository, never()).save(any());
     }
 
     @Test

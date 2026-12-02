@@ -7,18 +7,25 @@ import com.mouramateus.financial.finance_api.dto.BillUpdateRequest;
 import com.mouramateus.financial.finance_api.entity.Bill;
 import com.mouramateus.financial.finance_api.entity.Category;
 import com.mouramateus.financial.finance_api.entity.CategoryType;
+import com.mouramateus.financial.finance_api.entity.Loan;
+import com.mouramateus.financial.finance_api.entity.LoanType;
 import com.mouramateus.financial.finance_api.entity.Transaction;
 import com.mouramateus.financial.finance_api.entity.User;
 import com.mouramateus.financial.finance_api.repository.BillRepository;
 import com.mouramateus.financial.finance_api.repository.CategoryRepository;
+import com.mouramateus.financial.finance_api.repository.LoanRepository;
 import com.mouramateus.financial.finance_api.repository.TransactionRepository;
 import com.mouramateus.financial.finance_api.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 // Conta a pagar não tem cartão: compra no cartão é lançada como despesa (já
 // com o cartão) na tela de Transações. Aqui é só o que vence em dinheiro/conta.
@@ -30,6 +37,7 @@ public class BillService {
     private final UserRepository userRepository;
     private final CategoryRepository categoryRepository;
     private final TransactionRepository transactionRepository;
+    private final LoanRepository loanRepository;
 
     private User currentUser() {
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
@@ -50,14 +58,25 @@ public class BillService {
                 .user(user)
                 .build();
 
-        return toResponse(billRepository.save(bill));
+        return toResponse(billRepository.save(bill), Collections.emptyMap());
     }
 
     public List<BillResponse> listMine() {
-        return billRepository.findByUserOrderByDueDateAsc(currentUser())
+        User user = currentUser();
+        Map<Long, List<Loan>> funding = fundingByBill(user);
+
+        return billRepository.findByUserOrderByDueDateAsc(user)
                 .stream()
-                .map(this::toResponse)
+                .map(bill -> toResponse(bill, funding))
                 .toList();
+    }
+
+    // Empréstimos que peguei e vinculei a uma conta: ajudam a mostrar, na
+    // própria conta, quanto dela veio de dinheiro emprestado.
+    private Map<Long, List<Loan>> fundingByBill(User user) {
+        return loanRepository.findByUserOrderByDateLentDesc(user).stream()
+                .filter(l -> l.getType() == LoanType.BORROWED && l.getBill() != null)
+                .collect(Collectors.groupingBy(l -> l.getBill().getId()));
     }
 
     // Só conta ainda não paga pode ser editada: ao pagar, ela vira uma
@@ -79,7 +98,7 @@ public class BillService {
         bill.setDueDate(dto.dueDate());
         bill.setCategory(category);
 
-        return toResponse(billRepository.save(bill));
+        return toResponse(billRepository.save(bill), fundingByBill(user));
     }
 
     public BillResponse markAsPaid(Long id, BillPayRequest dto) {
@@ -104,7 +123,7 @@ public class BillService {
         bill.setPaidDate(dto.paidDate());
         bill.setTransaction(transaction);
 
-        return toResponse(billRepository.save(bill));
+        return toResponse(billRepository.save(bill), fundingByBill(bill.getUser()));
     }
 
     public void delete(Long id) {
@@ -144,7 +163,7 @@ public class BillService {
         return bill;
     }
 
-    private BillResponse toResponse(Bill bill) {
+    private BillResponse toResponse(Bill bill, Map<Long, List<Loan>> funding) {
         String status;
         if (bill.isPaid()) {
             status = "PAID";
@@ -155,6 +174,15 @@ public class BillService {
         }
 
         Category category = bill.getCategory();
+
+        List<Loan> loans = funding.getOrDefault(bill.getId(), List.of());
+        BigDecimal borrowedAmount = loans.stream()
+                .map(Loan::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        String borrowedFrom = loans.isEmpty() ? null : loans.stream()
+                .map(Loan::getPersonName)
+                .distinct()
+                .collect(Collectors.joining(", "));
 
         return new BillResponse(
                 bill.getId(),
@@ -167,7 +195,9 @@ public class BillService {
                 category.getId(),
                 category.getName(),
                 category.getIcon(),
-                bill.getTransaction() != null ? bill.getTransaction().getId() : null
+                bill.getTransaction() != null ? bill.getTransaction().getId() : null,
+                borrowedAmount,
+                borrowedFrom
         );
     }
 }

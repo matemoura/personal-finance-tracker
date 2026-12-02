@@ -327,8 +327,14 @@ function renderBills() {
         const statusClass = STATUS_CLASSES[bill.status] || "category-pill";
         const isPaid = bill.status === "PAID";
 
+        // Parte da conta que veio de empréstimos vinculados: o resto sai do saldo.
+        const borrowed = Number(bill.borrowedAmount) || 0;
+        const fundingNote = borrowed > 0
+            ? `<div class="text-[11px] font-medium mt-0.5" style="color:var(--app-muted)">R$ ${formatCurrency(borrowed)} emprestado${bill.borrowedFrom ? ` (${escapeHtml(bill.borrowedFrom)})` : ""}${borrowed < Number(bill.amount) ? ` + R$ ${formatCurrency(Number(bill.amount) - borrowed)} do seu saldo` : ""}</div>`
+            : "";
+
         tr.innerHTML = `
-            <td class="px-[18px] py-[13px] font-semibold" style="color:var(--app-heading)">${escapeHtml(bill.description)}</td>
+            <td class="px-[18px] py-[13px] font-semibold" style="color:var(--app-heading)">${escapeHtml(bill.description)}${fundingNote}</td>
             <td class="px-[18px] py-[13px]">
                 <span class="category-pill text-[11px] font-semibold px-[9px] py-[3px] rounded-xl">${escapeHtml(bill.categoryIcon) || '📃'} ${escapeHtml(bill.categoryName)}</span>
             </td>
