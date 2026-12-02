@@ -148,6 +148,119 @@ class LoanServiceTest {
     }
 
     @Test
+    void update_changesFieldsAndMovesTheLinkToAnotherBill() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        Bill oldBill = Bill.builder().id(7L).user(owner).description("Luz").amount(new BigDecimal("200.00")).build();
+        Bill newBill = Bill.builder().id(8L).user(owner).description("Aluguel").amount(new BigDecimal("1500.00")).build();
+        Loan loan = Loan.builder().id(5L).user(owner).personName("Maria").type(LoanType.BORROWED)
+                .amount(new BigDecimal("400.00")).dateLent(LocalDate.of(2026, 12, 1)).bill(oldBill).build();
+        LoanCreateRequest request = new LoanCreateRequest("Maria S.", "Aluguel", new BigDecimal("450.00"),
+                LocalDate.of(2026, 12, 2), LocalDate.of(2026, 12, 20), LoanType.BORROWED, 8L, null);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(loanRepository.findById(5L)).thenReturn(Optional.of(loan));
+        when(billRepository.findById(8L)).thenReturn(Optional.of(newBill));
+        when(loanRepository.save(any(Loan.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        LoanResponse result = loanService.update(5L, request);
+
+        assertThat(result.personName()).isEqualTo("Maria S.");
+        assertThat(result.amount()).isEqualByComparingTo("450.00");
+        assertThat(result.dateLent()).isEqualTo(LocalDate.of(2026, 12, 2));
+        assertThat(result.expectedReturnDate()).isEqualTo(LocalDate.of(2026, 12, 20));
+        assertThat(result.linkedExpense().id()).isEqualTo(8L);
+        assertThat(result.linkedExpense().kind()).isEqualTo("BILL");
+    }
+
+    @Test
+    void update_withoutLinkRemovesTheExistingLink() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        Bill bill = Bill.builder().id(7L).user(owner).description("Luz").amount(new BigDecimal("200.00")).build();
+        Loan loan = Loan.builder().id(5L).user(owner).personName("Maria").type(LoanType.BORROWED)
+                .amount(new BigDecimal("400.00")).dateLent(LocalDate.of(2026, 12, 1)).bill(bill).build();
+        LoanCreateRequest request = new LoanCreateRequest("Maria", null, new BigDecimal("400.00"),
+                LocalDate.of(2026, 12, 1), null, LoanType.BORROWED, null, null);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(loanRepository.findById(5L)).thenReturn(Optional.of(loan));
+        when(loanRepository.save(any(Loan.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        LoanResponse result = loanService.update(5L, request);
+
+        assertThat(result.linkedExpense()).isNull();
+    }
+
+    @Test
+    void update_amountBelowAlreadyPaid_isRejected() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        Loan loan = Loan.builder().id(5L).user(owner).personName("Maria").type(LoanType.BORROWED)
+                .amount(new BigDecimal("400.00")).dateLent(LocalDate.of(2026, 12, 1)).build();
+        loan.getRepayments().add(LoanRepayment.builder()
+                .loan(loan).amount(new BigDecimal("250.00")).date(LocalDate.of(2026, 12, 5)).build());
+        LoanCreateRequest request = new LoanCreateRequest("Maria", null, new BigDecimal("200.00"),
+                LocalDate.of(2026, 12, 1), null, LoanType.BORROWED, null, null);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(loanRepository.findById(5L)).thenReturn(Optional.of(loan));
+
+        assertThatThrownBy(() -> loanService.update(5L, request))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("menor que o já pago");
+        verify(loanRepository, never()).save(any());
+    }
+
+    @Test
+    void update_typeChangeWithRepayments_isRejected() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        Loan loan = Loan.builder().id(5L).user(owner).personName("Maria").type(LoanType.BORROWED)
+                .amount(new BigDecimal("400.00")).dateLent(LocalDate.of(2026, 12, 1)).build();
+        loan.getRepayments().add(LoanRepayment.builder()
+                .loan(loan).amount(new BigDecimal("100.00")).date(LocalDate.of(2026, 12, 5)).build());
+        LoanCreateRequest request = new LoanCreateRequest("Maria", null, new BigDecimal("400.00"),
+                LocalDate.of(2026, 12, 1), null, LoanType.LENT, null, null);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(loanRepository.findById(5L)).thenReturn(Optional.of(loan));
+
+        assertThatThrownBy(() -> loanService.update(5L, request))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("mudar o tipo");
+        verify(loanRepository, never()).save(any());
+    }
+
+    @Test
+    void update_typeChangeWithoutRepayments_isAllowedAndDropsTheLinkRules() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        Loan loan = Loan.builder().id(5L).user(owner).personName("Maria").type(LoanType.LENT)
+                .amount(new BigDecimal("400.00")).dateLent(LocalDate.of(2026, 12, 1)).build();
+        LoanCreateRequest request = new LoanCreateRequest("Maria", null, new BigDecimal("400.00"),
+                LocalDate.of(2026, 12, 1), null, LoanType.BORROWED, null, null);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(loanRepository.findById(5L)).thenReturn(Optional.of(loan));
+        when(loanRepository.save(any(Loan.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        assertThat(loanService.update(5L, request).type()).isEqualTo(LoanType.BORROWED);
+    }
+
+    @Test
+    void update_ownedByAnotherUser_throwsAccessDenied() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        User other = User.builder().id(2L).build();
+        Loan loan = Loan.builder().id(5L).user(other).amount(new BigDecimal("400.00")).build();
+        LoanCreateRequest request = new LoanCreateRequest("Maria", null, new BigDecimal("400.00"),
+                LocalDate.now(), null, LoanType.BORROWED, null, null);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(loanRepository.findById(5L)).thenReturn(Optional.of(loan));
+
+        assertThatThrownBy(() -> loanService.update(5L, request))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("Acesso negado");
+        verify(loanRepository, never()).save(any());
+    }
+
+    @Test
     void create_linkOnLentLoan_isRejected() {
         User owner = User.builder().id(1L).email(EMAIL).build();
         LoanCreateRequest request = new LoanCreateRequest(

@@ -30,6 +30,11 @@ public class LoanController {
         return loanService.listMine();
     }
 
+    @PutMapping("/{id}")
+    public LoanResponse update(@PathVariable Long id, @RequestBody @Valid LoanCreateRequest request) {
+        return loanService.update(id, request);
+    }
+
     @GetMapping("/summary")
     public LoanSummaryResponse summary() {
         return loanService.getSummary();

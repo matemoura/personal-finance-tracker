@@ -4,6 +4,7 @@ let currentTypeFilter = "ALL";
 let currentLoanType = "LENT";
 let activeRepaymentLoanId = null;
 let activeRepaymentLoanType = "LENT";
+let editingLoanId = null;
 
 const TOUR_STEPS = [
     {
@@ -24,7 +25,7 @@ const TOUR_STEPS = [
     {
         selector: "#loans-body",
         title: "Seus empréstimos",
-        text: "Registre um recebimento ou pagamento (mesmo que parcial) ou exclua um empréstimo por aqui."
+        text: "Registre um recebimento ou pagamento (mesmo que parcial), edite os dados e o vínculo com a despesa, ou exclua um empréstimo por aqui."
     }
 ];
 
@@ -374,6 +375,8 @@ function renderLoans() {
             <td class="px-[18px] py-[13px] text-center whitespace-nowrap">
                 ${isPaid ? "" : `<button data-action="repay"
                     class="icon-btn px-1.5 py-1 transition hover:!text-[var(--app-primary)]" title="${texts.repayAction}" aria-label="${texts.repayAction}" style="color:var(--app-muted)">${ICON_COIN}</button>`}
+                <button data-action="edit" title="Editar" aria-label="Editar empréstimo"
+                    class="icon-btn px-1.5 py-1 transition hover:!text-[var(--app-primary)]" style="color:var(--app-muted)">${ICON_EDIT}</button>
                 <button onclick="deleteLoan(${loan.id})" title="Excluir" aria-label="Excluir empréstimo"
                     class="icon-btn px-1.5 py-1 transition hover:!text-red-600" style="color:var(--app-muted)">${ICON_TRASH}</button>
             </td>
@@ -383,6 +386,7 @@ function renderLoans() {
         // inline (escapeHtml não protege contexto de JS dentro de atributo).
         const repayBtn = tr.querySelector('[data-action="repay"]');
         if (repayBtn) repayBtn.onclick = () => openRepaymentModal(loan.id, loan.personName, loan.remaining, loanType);
+        tr.querySelector('[data-action="edit"]').onclick = () => openLoanModal(loan);
 
         tbody.appendChild(tr);
     });
@@ -403,18 +407,23 @@ function setLoanType(type) {
     // Só dinheiro que peguei emprestado pode ser ligado a uma despesa.
     const block = document.getElementById("loanExpenseLinkBlock");
     block.classList.toggle("hidden", type !== "BORROWED");
-    if (type === "BORROWED") loadExpenseOptions();
+    return type === "BORROWED" ? loadExpenseOptions() : Promise.resolve();
 }
 
 // Opções do campo "Pagou qual despesa?": contas ainda não pagas e despesas
 // lançadas neste mês e no anterior. Contas já pagas ficam de fora porque
 // viram uma transação (que já aparece na lista).
-let expenseOptionsLoaded = false;
+let expenseOptionsPromise = null;
+let expenseOptionsGeneration = 0;
 
-async function loadExpenseOptions() {
-    if (expenseOptionsLoaded) return;
-    expenseOptionsLoaded = true;
+function loadExpenseOptions() {
+    if (!expenseOptionsPromise) expenseOptionsPromise = fetchExpenseOptions();
+    return expenseOptionsPromise;
+}
 
+async function fetchExpenseOptions() {
+    // se o modal for reaberto no meio da busca, esta resposta fica velha e é descartada
+    const generation = expenseOptionsGeneration;
     const select = document.getElementById("loanLinkedExpense");
     const now = new Date();
     const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
@@ -431,6 +440,8 @@ async function loadExpenseOptions() {
             thisMonthRes.ok ? await thisMonthRes.json() : [],
             prevMonthRes.ok ? await prevMonthRes.json() : []);
         transactions.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+        if (generation !== expenseOptionsGeneration) return;
 
         if (bills.length > 0) {
             const group = document.createElement("optgroup");
@@ -457,8 +468,27 @@ async function loadExpenseOptions() {
         }
     } catch (error) {
         console.error("Erro ao carregar despesas para vincular:", error);
-        expenseOptionsLoaded = false;
+        if (generation === expenseOptionsGeneration) expenseOptionsPromise = null;
     }
+}
+
+// Seleciona no campo o vínculo atual do empréstimo em edição. Se ele não está
+// na lista (conta já paga, despesa de mais de um mês atrás), entra como opção
+// extra "(atual)" para não ser perdido ao salvar.
+function selectLinkedExpense(linked) {
+    const select = document.getElementById("loanLinkedExpense");
+    if (!linked) {
+        select.value = "";
+        return;
+    }
+    const value = `${linked.kind === "BILL" ? "BILL" : "TX"}:${linked.id}`;
+    if (![...select.options].some(o => o.value === value)) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.text = `${linked.description} · R$ ${formatCurrency(linked.amount)} (atual)`;
+        select.options[0].after(option);
+    }
+    select.value = value;
 }
 
 // "BILL:12" -> { billId: 12 }, "TX:34" -> { transactionId: 34 }, "" -> {}
@@ -471,26 +501,61 @@ function readLinkedExpense() {
     return {};
 }
 
-function openLoanModal() {
+// Sem argumento abre o modal para um novo empréstimo; com um empréstimo
+// (objeto da lista) abre para editá-lo.
+async function openLoanModal(loan) {
+    editingLoanId = loan ? loan.id : null;
     document.getElementById("loanModal").classList.remove("hidden");
+    document.getElementById("loanModalTitle").textContent = loan ? "Editar Empréstimo" : "Novo Empréstimo";
+    document.getElementById("loanSaveBtn").textContent = loan ? "Salvar alterações" : "Salvar Empréstimo";
+
     // as despesas disponíveis mudam com o tempo: recarrega a cada abertura
+    expenseOptionsGeneration++;
+    expenseOptionsPromise = null;
     document.getElementById("loanLinkedExpense").innerHTML = '<option value="">Nenhuma</option>';
-    expenseOptionsLoaded = false;
-    // abre já no tipo que o usuário está filtrando, senão em "Emprestei"
-    setLoanType(currentTypeFilter === "BORROWED" ? "BORROWED" : "LENT");
+
+    // O tipo só pode mudar enquanto não há recebimento/pagamento registrado.
+    const hasRepayments = !!(loan && loan.repayments && loan.repayments.length > 0);
+    document.querySelectorAll(".filter-pill[data-loan-type]").forEach(btn => {
+        btn.disabled = hasRepayments;
+        btn.title = hasRepayments ? "Não dá para mudar o tipo de um empréstimo que já tem recebimentos ou pagamentos." : "";
+        btn.classList.toggle("opacity-60", hasRepayments);
+    });
+
     clearFieldErrors(["loanPersonName", "loanAmount", "loanDateLent"]);
-    document.getElementById("loanPersonName").value = "";
-    document.getElementById("loanAmount").value = "";
-    document.getElementById("loanDescription").value = "";
-    document.getElementById("loanDateLent").valueAsDate = new Date();
-    document.getElementById("loanExpectedReturn").value = "";
+
+    if (!loan) {
+        // abre já no tipo que o usuário está filtrando, senão em "Emprestei"
+        setLoanType(currentTypeFilter === "BORROWED" ? "BORROWED" : "LENT");
+        document.getElementById("loanPersonName").value = "";
+        document.getElementById("loanAmount").value = "";
+        document.getElementById("loanDescription").value = "";
+        document.getElementById("loanDateLent").valueAsDate = new Date();
+        document.getElementById("loanExpectedReturn").value = "";
+        return;
+    }
+
+    document.getElementById("loanPersonName").value = loan.personName;
+    // sem formatCurrency: com os valores ocultos ele devolve "••••"
+    document.getElementById("loanAmount").value = new Intl.NumberFormat("pt-BR", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    }).format(loan.amount);
+    document.getElementById("loanDescription").value = loan.description || "";
+    document.getElementById("loanDateLent").value = loan.dateLent;
+    document.getElementById("loanExpectedReturn").value = loan.expectedReturnDate || "";
+
+    // espera as opções carregarem para poder marcar o vínculo atual
+    await setLoanType(loan.type || "LENT");
+    if (editingLoanId === loan.id) selectLinkedExpense(loan.linkedExpense);
 }
 
 function closeLoanModal() {
     document.getElementById("loanModal").classList.add("hidden");
+    editingLoanId = null;
 }
 
-async function createLoan() {
+async function saveLoan() {
     const personName = document.getElementById("loanPersonName").value;
     const amount = parseCurrencyInput(document.getElementById("loanAmount").value);
     const dateLent = document.getElementById("loanDateLent").value;
@@ -505,14 +570,15 @@ async function createLoan() {
     if (!isValid) return;
 
     try {
-        const response = await apiFetch("/api/loans", {
-            method: "POST",
+        const editing = editingLoanId !== null;
+        const response = await apiFetch(editing ? `/api/loans/${editingLoanId}` : "/api/loans", {
+            method: editing ? "PUT" : "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ personName, description, amount, dateLent, expectedReturnDate, type: currentLoanType, ...readLinkedExpense() })
         });
 
         if (response.ok) {
-            showToast(loanTexts(currentLoanType).saved, "success");
+            showToast(editing ? "Empréstimo atualizado!" : loanTexts(currentLoanType).saved, "success");
             closeLoanModal();
             loadLoans();
         } else {

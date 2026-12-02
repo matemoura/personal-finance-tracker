@@ -56,33 +56,68 @@ public class LoanService {
                 .user(user)
                 .build();
 
-        linkExpense(loan, request, user);
+        linkExpense(loan, request.billId(), request.transactionId(), user);
+
+        return toResponse(loanRepository.save(loan));
+    }
+
+    // Edição completa (PUT): os campos enviados substituem os atuais, e sem
+    // billId/transactionId o vínculo é removido. O valor não pode ficar abaixo
+    // do que já foi recebido/pago, e o tipo só muda enquanto não houver
+    // nenhum recebimento/pagamento (senão o histórico mudaria de sentido).
+    public LoanResponse update(Long loanId, LoanCreateRequest request) {
+        User user = currentUser();
+        Loan loan = findOwned(loanId);
+
+        BigDecimal alreadyReturned = sumRepayments(loan);
+        if (request.amount().compareTo(alreadyReturned) < 0) {
+            String what = loan.getType() == LoanType.BORROWED ? "pago" : "recebido";
+            throw new RuntimeException(
+                    "O valor (" + request.amount() + ") não pode ser menor que o já " + what + " (" + alreadyReturned + ")"
+            );
+        }
+
+        LoanType newType = request.type() != null ? request.type() : loan.getType();
+        if (newType != loan.getType() && !loan.getRepayments().isEmpty()) {
+            throw new RuntimeException("Não é possível mudar o tipo de um empréstimo que já tem recebimentos ou pagamentos.");
+        }
+
+        loan.setPersonName(request.personName());
+        loan.setDescription(request.description());
+        loan.setAmount(request.amount());
+        loan.setDateLent(request.dateLent());
+        loan.setExpectedReturnDate(request.expectedReturnDate());
+        loan.setType(newType);
+
+        loan.setBill(null);
+        loan.setTransaction(null);
+        linkExpense(loan, request.billId(), request.transactionId(), user);
 
         return toResponse(loanRepository.save(loan));
     }
 
     // O vínculo só diz "este dinheiro ajudou a pagar aquela despesa": não mexe
     // no saldo nem no valor da conta/transação.
-    private void linkExpense(Loan loan, LoanCreateRequest request, User user) {
-        if (request.billId() == null && request.transactionId() == null) {
+    private void linkExpense(Loan loan, Long billId, Long transactionId, User user) {
+        if (billId == null && transactionId == null) {
             return;
         }
         if (loan.getType() != LoanType.BORROWED) {
             throw new RuntimeException("Só é possível vincular uma despesa a um empréstimo que você pegou.");
         }
-        if (request.billId() != null && request.transactionId() != null) {
+        if (billId != null && transactionId != null) {
             throw new RuntimeException("Vincule o empréstimo a uma conta ou a uma transação, não às duas.");
         }
 
-        if (request.billId() != null) {
-            Bill bill = billRepository.findById(request.billId())
+        if (billId != null) {
+            Bill bill = billRepository.findById(billId)
                     .orElseThrow(() -> new RuntimeException("Conta não encontrada"));
             if (!bill.getUser().getId().equals(user.getId())) {
                 throw new RuntimeException("Acesso negado: esta conta não é sua.");
             }
             loan.setBill(bill);
         } else {
-            Transaction transaction = transactionRepository.findById(request.transactionId())
+            Transaction transaction = transactionRepository.findById(transactionId)
                     .orElseThrow(() -> new RuntimeException("Transação não encontrada"));
             if (!transaction.getUser().getId().equals(user.getId())) {
                 throw new RuntimeException("Acesso negado: esta transação não é sua.");
