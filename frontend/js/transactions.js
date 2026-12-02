@@ -45,7 +45,7 @@ const TOUR_STEPS = [
 document.addEventListener("DOMContentLoaded", () => {
     loadUserData();
     setupSettingsEvents();
-    loadCategories();
+    ensureCategories();
     loadCards();
     setupMoneyInput();
     populateCardBankSelect();
@@ -385,16 +385,39 @@ function openEditModal(transaction) {
     openModal(transaction);
 }
 
-async function loadCategories() {
-    try {
-        const response = await apiFetch(`/api/categories`);
-        if (response.ok) {
-            allCategories = await response.json();
-            populateCategoryFilter();
+// Algumas tentativas: com o backend no plano gratuito do Render, a primeira
+// chamada depois que ele "dorme" pode falhar, e sem categorias o modal de
+// transação fica inutilizável até recarregar a página.
+async function loadCategories(attempts = 3) {
+    for (let i = 0; i < attempts; i++) {
+        try {
+            const response = await apiFetch(`/api/categories`);
+            if (response.ok) {
+                allCategories = await response.json();
+                populateCategoryFilter();
+                return true;
+            }
+        } catch (error) {
+            console.error("Erro ao carregar categorias:", error);
+            if (error.message === "Sessão expirada") return false; // já está indo para o login
         }
-    } catch (error) {
-        console.error("Erro ao carregar categorias:", error);
+        if (i < attempts - 1) await new Promise(resolve => setTimeout(resolve, 1500 * (i + 1)));
     }
+    return false;
+}
+
+// Garante uma única carga em andamento e avisa o usuário se ela falhar de vez.
+let categoriesLoading = null;
+
+function ensureCategories() {
+    if (!categoriesLoading) {
+        categoriesLoading = loadCategories().then(ok => {
+            categoriesLoading = null;
+            if (!ok) showToast("Não foi possível carregar as categorias. Tente de novo em instantes.", "error");
+            return ok;
+        });
+    }
+    return categoriesLoading;
 }
 
 function populateCategoryFilter() {
@@ -883,9 +906,21 @@ function filterCategoriesByType() {
 
     if (filtered.length === 0) {
         const option = document.createElement("option");
-        option.text = "Nenhuma categoria deste tipo";
         option.disabled = true;
         option.selected = true;
+
+        // Lista vazia = a carga inicial falhou (ou ainda não terminou): tenta de
+        // novo agora e refaz o filtro quando chegar, em vez de ficar "sem categorias".
+        if (allCategories.length === 0) {
+            option.text = "Carregando categorias...";
+            select.appendChild(option);
+            ensureCategories().then(ok => {
+                if (ok && allCategories.length > 0) filterCategoriesByType();
+            });
+            return;
+        }
+
+        option.text = "Nenhuma categoria deste tipo";
         select.appendChild(option);
         return;
     }
