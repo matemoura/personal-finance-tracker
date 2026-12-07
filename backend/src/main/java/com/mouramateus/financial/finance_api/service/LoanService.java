@@ -7,6 +7,7 @@ import com.mouramateus.financial.finance_api.dto.LoanSummaryResponse;
 import com.mouramateus.financial.finance_api.dto.RepaymentCreateRequest;
 import com.mouramateus.financial.finance_api.dto.RepaymentResponse;
 import com.mouramateus.financial.finance_api.entity.Bill;
+import com.mouramateus.financial.finance_api.entity.Card;
 import com.mouramateus.financial.finance_api.entity.CategoryType;
 import com.mouramateus.financial.finance_api.entity.Loan;
 import com.mouramateus.financial.finance_api.entity.LoanRepayment;
@@ -14,6 +15,7 @@ import com.mouramateus.financial.finance_api.entity.LoanType;
 import com.mouramateus.financial.finance_api.entity.Transaction;
 import com.mouramateus.financial.finance_api.entity.User;
 import com.mouramateus.financial.finance_api.repository.BillRepository;
+import com.mouramateus.financial.finance_api.repository.CardRepository;
 import com.mouramateus.financial.finance_api.repository.LoanRepaymentRepository;
 import com.mouramateus.financial.finance_api.repository.LoanRepository;
 import com.mouramateus.financial.finance_api.repository.TransactionRepository;
@@ -34,6 +36,7 @@ public class LoanService {
     private final UserRepository userRepository;
     private final BillRepository billRepository;
     private final TransactionRepository transactionRepository;
+    private final CardRepository cardRepository;
 
     private User currentUser() {
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
@@ -56,7 +59,7 @@ public class LoanService {
                 .user(user)
                 .build();
 
-        linkExpense(loan, request.billId(), request.transactionId(), user);
+        linkExpense(loan, request, user);
 
         return toResponse(loanRepository.save(loan));
     }
@@ -91,22 +94,31 @@ public class LoanService {
 
         loan.setBill(null);
         loan.setTransaction(null);
-        linkExpense(loan, request.billId(), request.transactionId(), user);
+        loan.setCard(null);
+        loan.setInvoiceYear(null);
+        loan.setInvoiceMonth(null);
+        linkExpense(loan, request, user);
 
         return toResponse(loanRepository.save(loan));
     }
 
     // O vínculo só diz "este dinheiro ajudou a pagar aquela despesa": não mexe
-    // no saldo nem no valor da conta/transação.
-    private void linkExpense(Loan loan, Long billId, Long transactionId, User user) {
-        if (billId == null && transactionId == null) {
+    // no saldo nem no valor da conta/transação/fatura. Pode ser uma conta, uma
+    // transação ou uma fatura de cartão (cartão + mês), só uma delas.
+    private void linkExpense(Loan loan, LoanCreateRequest request, User user) {
+        Long billId = request.billId();
+        Long transactionId = request.transactionId();
+        Long cardId = request.cardId();
+
+        int links = (billId != null ? 1 : 0) + (transactionId != null ? 1 : 0) + (cardId != null ? 1 : 0);
+        if (links == 0) {
             return;
         }
         if (loan.getType() != LoanType.BORROWED) {
             throw new RuntimeException("Só é possível vincular uma despesa a um empréstimo que você pegou.");
         }
-        if (billId != null && transactionId != null) {
-            throw new RuntimeException("Vincule o empréstimo a uma conta ou a uma transação, não às duas.");
+        if (links > 1) {
+            throw new RuntimeException("Vincule o empréstimo a uma conta, a uma transação ou a uma fatura de cartão, só a uma delas.");
         }
 
         if (billId != null) {
@@ -116,7 +128,7 @@ public class LoanService {
                 throw new RuntimeException("Acesso negado: esta conta não é sua.");
             }
             loan.setBill(bill);
-        } else {
+        } else if (transactionId != null) {
             Transaction transaction = transactionRepository.findById(transactionId)
                     .orElseThrow(() -> new RuntimeException("Transação não encontrada"));
             if (!transaction.getUser().getId().equals(user.getId())) {
@@ -126,6 +138,20 @@ public class LoanService {
                 throw new RuntimeException("O empréstimo só pode ser vinculado a uma despesa.");
             }
             loan.setTransaction(transaction);
+        } else {
+            Integer year = request.invoiceYear();
+            Integer month = request.invoiceMonth();
+            if (year == null || month == null || month < 1 || month > 12) {
+                throw new RuntimeException("Informe o mês e o ano da fatura.");
+            }
+            Card card = cardRepository.findById(cardId)
+                    .orElseThrow(() -> new RuntimeException("Cartão não encontrado"));
+            if (!card.getUser().getId().equals(user.getId())) {
+                throw new RuntimeException("Acesso negado: este cartão não é seu.");
+            }
+            loan.setCard(card);
+            loan.setInvoiceYear(year);
+            loan.setInvoiceMonth(month);
         }
     }
 
@@ -228,6 +254,13 @@ public class LoanService {
         if (loan.getTransaction() != null) {
             Transaction tx = loan.getTransaction();
             return new LinkedExpenseResponse("TRANSACTION", tx.getId(), tx.getDescription(), tx.getAmount());
+        }
+        if (loan.getCard() != null && loan.getInvoiceYear() != null && loan.getInvoiceMonth() != null) {
+            Card card = loan.getCard();
+            String description = "Fatura " + card.getName() + " · "
+                    + String.format("%02d/%d", loan.getInvoiceMonth(), loan.getInvoiceYear());
+            return new LinkedExpenseResponse("INVOICE", card.getId(), description, null,
+                    loan.getInvoiceYear(), loan.getInvoiceMonth());
         }
         return null;
     }

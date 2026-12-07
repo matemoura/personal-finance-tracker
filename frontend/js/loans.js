@@ -359,7 +359,7 @@ function renderLoans() {
         // despesa que este empréstimo ajudou a pagar (só nos que peguei)
         const linked = loan.linkedExpense;
         const linkedNote = linked
-            ? `<div class="text-[11px] font-medium mt-0.5">Pagou: ${escapeHtml(linked.description)} (${linked.kind === "BILL" ? "conta" : "despesa"} de R$ ${formatCurrency(linked.amount)})</div>`
+            ? `<div class="text-[11px] font-medium mt-0.5">Pagou: ${escapeHtml(linked.description)} (${linkedKindLabel(linked)})</div>`
             : "";
 
         tr.innerHTML = `
@@ -429,10 +429,11 @@ async function fetchExpenseOptions() {
     const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
 
     try {
-        const [billsRes, thisMonthRes, prevMonthRes] = await Promise.all([
+        const [billsRes, thisMonthRes, prevMonthRes, invoiceOptions] = await Promise.all([
             apiFetch("/api/bills"),
             apiFetch(`/api/transactions?year=${now.getFullYear()}&month=${now.getMonth() + 1}&type=EXPENSE`),
-            apiFetch(`/api/transactions?year=${prev.getFullYear()}&month=${prev.getMonth() + 1}&type=EXPENSE`)
+            apiFetch(`/api/transactions?year=${prev.getFullYear()}&month=${prev.getMonth() + 1}&type=EXPENSE`),
+            fetchInvoiceOptions()
         ]);
 
         const bills = billsRes.ok ? (await billsRes.json()).filter(b => !b.paid) : [];
@@ -450,6 +451,18 @@ async function fetchExpenseOptions() {
                 const option = document.createElement("option");
                 option.value = `BILL:${b.id}`;
                 option.text = `${b.description} · vence ${formatDate(b.dueDate)} · R$ ${formatCurrency(b.amount)}`;
+                group.appendChild(option);
+            });
+            select.appendChild(group);
+        }
+
+        if (invoiceOptions.length > 0) {
+            const group = document.createElement("optgroup");
+            group.label = "Faturas de cartão";
+            invoiceOptions.forEach(({ card, invoice }) => {
+                const option = document.createElement("option");
+                option.value = `INV:${card.id}:${invoice.year}:${invoice.month}`;
+                option.text = `${card.name} · fatura ${String(invoice.month).padStart(2, "0")}/${invoice.year} · R$ ${formatCurrency(invoice.total)}`;
                 group.appendChild(option);
             });
             select.appendChild(group);
@@ -481,24 +494,54 @@ function selectLinkedExpense(linked) {
         select.value = "";
         return;
     }
-    const value = `${linked.kind === "BILL" ? "BILL" : "TX"}:${linked.id}`;
+    let value;
+    if (linked.kind === "INVOICE") value = `INV:${linked.id}:${linked.year}:${linked.month}`;
+    else value = `${linked.kind === "BILL" ? "BILL" : "TX"}:${linked.id}`;
     if (![...select.options].some(o => o.value === value)) {
         const option = document.createElement("option");
         option.value = value;
-        option.text = `${linked.description} · R$ ${formatCurrency(linked.amount)} (atual)`;
+        option.text = linked.amount == null
+            ? `${linked.description} (atual)`
+            : `${linked.description} · R$ ${formatCurrency(linked.amount)} (atual)`;
         select.options[0].after(option);
     }
     select.value = value;
 }
 
-// "BILL:12" -> { billId: 12 }, "TX:34" -> { transactionId: 34 }, "" -> {}
+// "BILL:12" -> { billId: 12 }, "TX:34" -> { transactionId: 34 },
+// "INV:3:2026:12" -> { cardId: 3, invoiceYear: 2026, invoiceMonth: 12 }, "" -> {}
 function readLinkedExpense() {
     if (currentLoanType !== "BORROWED") return {};
     const value = document.getElementById("loanLinkedExpense").value;
-    const [kind, id] = value.split(":");
+    const [kind, id, year, month] = value.split(":");
     if (kind === "BILL") return { billId: Number(id) };
     if (kind === "TX") return { transactionId: Number(id) };
+    if (kind === "INV") return { cardId: Number(id), invoiceYear: Number(year), invoiceMonth: Number(month) };
     return {};
+}
+
+function linkedKindLabel(linked) {
+    if (linked.kind === "INVOICE") return "fatura do cartão";
+    const kind = linked.kind === "BILL" ? "conta" : "despesa";
+    return `${kind} de R$ ${formatCurrency(linked.amount)}`;
+}
+
+// Faturas ainda não pagas de cada cartão, para o grupo "Faturas de cartão".
+async function fetchInvoiceOptions() {
+    try {
+        const cardsRes = await apiFetch("/api/cards");
+        if (!cardsRes.ok) return [];
+        const cards = await cardsRes.json();
+        const lists = await Promise.all(cards.map(async card => {
+            const res = await apiFetch(`/api/cards/${card.id}/invoices`);
+            const invoices = res.ok ? await res.json() : [];
+            return invoices.map(inv => ({ card, invoice: inv }));
+        }));
+        return lists.flat();
+    } catch (error) {
+        console.error("Erro ao carregar faturas para vincular:", error);
+        return [];
+    }
 }
 
 // Sem argumento abre o modal para um novo empréstimo; com um empréstimo

@@ -54,6 +54,19 @@ public class Loan {
     @com.fasterxml.jackson.annotation.JsonIgnore
     private Transaction transaction;
 
+    // Ou uma fatura de cartão (cartão + mês da fatura). Os três vínculos são
+    // exclusivos entre si; ao apagar o cartão o vínculo some (ON DELETE SET NULL).
+    @ManyToOne
+    @JoinColumn(name = "card_id")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private Card card;
+
+    @Column(name = "invoice_year")
+    private Integer invoiceYear;
+
+    @Column(name = "invoice_month")
+    private Integer invoiceMonth;
+
     // true = este empréstimo mexe no saldo acumulado (saída na data emprestada,
     // entrada a cada recebimento). false = legado, já lançado à mão em transações.
     @Column(name = "affects_balance", nullable = false)

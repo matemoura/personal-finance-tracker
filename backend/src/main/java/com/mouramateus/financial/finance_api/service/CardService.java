@@ -11,11 +11,14 @@ import com.mouramateus.financial.finance_api.entity.Card;
 import com.mouramateus.financial.finance_api.entity.CardClosingOverride;
 import com.mouramateus.financial.finance_api.entity.CardInvoicePayment;
 import com.mouramateus.financial.finance_api.entity.CategoryType;
+import com.mouramateus.financial.finance_api.entity.Loan;
+import com.mouramateus.financial.finance_api.entity.LoanType;
 import com.mouramateus.financial.finance_api.entity.Transaction;
 import com.mouramateus.financial.finance_api.entity.User;
 import com.mouramateus.financial.finance_api.repository.CardClosingOverrideRepository;
 import com.mouramateus.financial.finance_api.repository.CardInvoicePaymentRepository;
 import com.mouramateus.financial.finance_api.repository.CardRepository;
+import com.mouramateus.financial.finance_api.repository.LoanRepository;
 import com.mouramateus.financial.finance_api.repository.TransactionRepository;
 import com.mouramateus.financial.finance_api.repository.UserRepository;
 import com.mouramateus.financial.finance_api.util.CardBilling;
@@ -45,6 +48,7 @@ public class CardService {
     private final CardInvoicePaymentRepository cardInvoicePaymentRepository;
     private final CardClosingOverrideRepository cardClosingOverrideRepository;
     private final CardClosingService cardClosingService;
+    private final LoanRepository loanRepository;
 
     private User currentUser() {
         String email = SecurityContextHolder.getContext().getAuthentication().getName();
@@ -250,10 +254,23 @@ public class CardService {
                 .map(p -> YearMonth.of(p.getYear(), p.getMonth()))
                 .collect(Collectors.toSet());
 
+        // Empréstimos que peguei e vinculei a faturas deste cartão, por mês.
+        Map<YearMonth, List<Loan>> fundingByMonth = loanRepository.findByUserOrderByDateLentDesc(user).stream()
+                .filter(l -> l.getType() == LoanType.BORROWED && l.getCard() != null
+                        && l.getCard().getId().equals(card.getId())
+                        && l.getInvoiceYear() != null && l.getInvoiceMonth() != null)
+                .collect(Collectors.groupingBy(l -> YearMonth.of(l.getInvoiceYear(), l.getInvoiceMonth())));
+
         return totalsByMonth.entrySet().stream()
                 .filter(e -> !paidMonths.contains(e.getKey()))
                 .sorted(Map.Entry.comparingByKey())
-                .map(e -> new CardInvoiceResponse(e.getKey().getYear(), e.getKey().getMonthValue(), e.getValue()))
+                .map(e -> {
+                    List<Loan> loans = fundingByMonth.getOrDefault(e.getKey(), List.of());
+                    BigDecimal borrowed = loans.stream().map(Loan::getAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
+                    String from = loans.isEmpty() ? null : loans.stream()
+                            .map(Loan::getPersonName).distinct().collect(Collectors.joining(", "));
+                    return new CardInvoiceResponse(e.getKey().getYear(), e.getKey().getMonthValue(), e.getValue(), borrowed, from);
+                })
                 .toList();
     }
 

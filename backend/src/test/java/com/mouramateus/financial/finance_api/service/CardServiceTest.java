@@ -10,11 +10,14 @@ import com.mouramateus.financial.finance_api.entity.Card;
 import com.mouramateus.financial.finance_api.entity.CardClosingOverride;
 import com.mouramateus.financial.finance_api.entity.CardInvoicePayment;
 import com.mouramateus.financial.finance_api.entity.CategoryType;
+import com.mouramateus.financial.finance_api.entity.Loan;
+import com.mouramateus.financial.finance_api.entity.LoanType;
 import com.mouramateus.financial.finance_api.entity.Transaction;
 import com.mouramateus.financial.finance_api.entity.User;
 import com.mouramateus.financial.finance_api.repository.CardClosingOverrideRepository;
 import com.mouramateus.financial.finance_api.repository.CardInvoicePaymentRepository;
 import com.mouramateus.financial.finance_api.repository.CardRepository;
+import com.mouramateus.financial.finance_api.repository.LoanRepository;
 import com.mouramateus.financial.finance_api.repository.TransactionRepository;
 import com.mouramateus.financial.finance_api.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -56,6 +59,9 @@ class CardServiceTest {
     @Mock
     private CardClosingOverrideRepository cardClosingOverrideRepository;
 
+    @Mock
+    private LoanRepository loanRepository;
+
     private CardService cardService;
 
     private static final String EMAIL = "owner@test.com";
@@ -63,7 +69,7 @@ class CardServiceTest {
     @BeforeEach
     void setUp() {
         cardService = new CardService(cardRepository, userRepository, transactionRepository, cardInvoicePaymentRepository,
-                cardClosingOverrideRepository, new CardClosingService(cardClosingOverrideRepository));
+                cardClosingOverrideRepository, new CardClosingService(cardClosingOverrideRepository), loanRepository);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(EMAIL, null)
         );
@@ -416,6 +422,64 @@ class CardServiceTest {
         assertThat(result.get(0).total()).isEqualByComparingTo("100.00");
         assertThat(result.get(1).month()).isEqualTo(8);
         assertThat(result.get(1).total()).isEqualByComparingTo("60.00");
+    }
+
+    @Test
+    void listPendingInvoices_showsHowMuchOfAnInvoiceCameFromBorrowedMoney() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        Card nubank = Card.builder().id(10L).name("Nubank").user(owner).build();
+        Card other = Card.builder().id(11L).name("Itaú").user(owner).build();
+
+        Transaction december = Transaction.builder()
+                .amount(new BigDecimal("900.00")).type(CategoryType.EXPENSE).card(nubank).date(LocalDate.of(2026, 12, 5)).build();
+        Transaction january = Transaction.builder()
+                .amount(new BigDecimal("100.00")).type(CategoryType.EXPENSE).card(nubank).date(LocalDate.of(2027, 1, 5)).build();
+
+        Loan fromMaria = Loan.builder().type(LoanType.BORROWED).personName("Maria").amount(new BigDecimal("300.00"))
+                .card(nubank).invoiceYear(2026).invoiceMonth(12).build();
+        Loan fromJoao = Loan.builder().type(LoanType.BORROWED).personName("João").amount(new BigDecimal("200.00"))
+                .card(nubank).invoiceYear(2026).invoiceMonth(12).build();
+        // de outro cartão, de outro mês e emprestado (LENT): nenhum entra na fatura de dezembro do Nubank
+        Loan otherCard = Loan.builder().type(LoanType.BORROWED).personName("Ana").amount(new BigDecimal("50.00"))
+                .card(other).invoiceYear(2026).invoiceMonth(12).build();
+        Loan otherMonth = Loan.builder().type(LoanType.BORROWED).personName("Beto").amount(new BigDecimal("70.00"))
+                .card(nubank).invoiceYear(2027).invoiceMonth(1).build();
+        Loan lent = Loan.builder().type(LoanType.LENT).personName("Caio").amount(new BigDecimal("10.00")).build();
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(cardRepository.findById(10L)).thenReturn(Optional.of(nubank));
+        when(transactionRepository.findByUserAndCardIsNotNull(owner)).thenReturn(List.of(december, january));
+        when(cardInvoicePaymentRepository.findByCard(nubank)).thenReturn(List.of());
+        when(loanRepository.findByUserOrderByDateLentDesc(owner))
+                .thenReturn(List.of(fromMaria, fromJoao, otherCard, otherMonth, lent));
+
+        List<CardInvoiceResponse> result = cardService.listPendingInvoices(10L);
+
+        assertThat(result).hasSize(2);
+        assertThat(result.get(0).month()).isEqualTo(12);
+        assertThat(result.get(0).borrowedAmount()).isEqualByComparingTo("500.00");
+        assertThat(result.get(0).borrowedFrom()).isEqualTo("Maria, João");
+        assertThat(result.get(1).month()).isEqualTo(1);
+        assertThat(result.get(1).borrowedAmount()).isEqualByComparingTo("70.00");
+        assertThat(result.get(1).borrowedFrom()).isEqualTo("Beto");
+    }
+
+    @Test
+    void listPendingInvoices_withoutLinkedLoansHasNoBorrowedMoney() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        Card nubank = Card.builder().id(10L).name("Nubank").user(owner).build();
+        Transaction december = Transaction.builder()
+                .amount(new BigDecimal("900.00")).type(CategoryType.EXPENSE).card(nubank).date(LocalDate.of(2026, 12, 5)).build();
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(cardRepository.findById(10L)).thenReturn(Optional.of(nubank));
+        when(transactionRepository.findByUserAndCardIsNotNull(owner)).thenReturn(List.of(december));
+        when(cardInvoicePaymentRepository.findByCard(nubank)).thenReturn(List.of());
+
+        List<CardInvoiceResponse> result = cardService.listPendingInvoices(10L);
+
+        assertThat(result.get(0).borrowedAmount()).isEqualByComparingTo("0");
+        assertThat(result.get(0).borrowedFrom()).isNull();
     }
 
     @Test

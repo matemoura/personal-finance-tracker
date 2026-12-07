@@ -5,6 +5,7 @@ import com.mouramateus.financial.finance_api.dto.LoanResponse;
 import com.mouramateus.financial.finance_api.dto.LoanSummaryResponse;
 import com.mouramateus.financial.finance_api.dto.RepaymentCreateRequest;
 import com.mouramateus.financial.finance_api.entity.Bill;
+import com.mouramateus.financial.finance_api.entity.Card;
 import com.mouramateus.financial.finance_api.entity.CategoryType;
 import com.mouramateus.financial.finance_api.entity.Loan;
 import com.mouramateus.financial.finance_api.entity.LoanRepayment;
@@ -12,6 +13,7 @@ import com.mouramateus.financial.finance_api.entity.LoanType;
 import com.mouramateus.financial.finance_api.entity.Transaction;
 import com.mouramateus.financial.finance_api.entity.User;
 import com.mouramateus.financial.finance_api.repository.BillRepository;
+import com.mouramateus.financial.finance_api.repository.CardRepository;
 import com.mouramateus.financial.finance_api.repository.LoanRepaymentRepository;
 import com.mouramateus.financial.finance_api.repository.LoanRepository;
 import com.mouramateus.financial.finance_api.repository.TransactionRepository;
@@ -53,6 +55,9 @@ class LoanServiceTest {
     @Mock
     private TransactionRepository transactionRepository;
 
+    @Mock
+    private CardRepository cardRepository;
+
     private LoanService loanService;
 
     private static final String EMAIL = "owner@test.com";
@@ -60,7 +65,7 @@ class LoanServiceTest {
     @BeforeEach
     void setUp() {
         loanService = new LoanService(loanRepository, loanRepaymentRepository, userRepository,
-                billRepository, transactionRepository);
+                billRepository, transactionRepository, cardRepository);
         SecurityContextHolder.getContext().setAuthentication(
                 new UsernamePasswordAuthenticationToken(EMAIL, null)
         );
@@ -284,8 +289,116 @@ class LoanServiceTest {
 
         assertThatThrownBy(() -> loanService.create(request))
                 .isInstanceOf(RuntimeException.class)
-                .hasMessageContaining("não às duas");
+                .hasMessageContaining("só a uma delas");
         verify(loanRepository, never()).save(any());
+    }
+
+    @Test
+    void create_borrowedLinkedToOwnCardInvoice_returnsTheLinkedInvoice() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        Card card = Card.builder().id(3L).name("Nubank").user(owner).build();
+        LoanCreateRequest request = new LoanCreateRequest("Maria", null, new BigDecimal("500.00"),
+                LocalDate.now(), null, LoanType.BORROWED, null, null, 3L, 2026, 12);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(cardRepository.findById(3L)).thenReturn(Optional.of(card));
+        when(loanRepository.save(any(Loan.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        LoanResponse result = loanService.create(request);
+
+        assertThat(result.linkedExpense().kind()).isEqualTo("INVOICE");
+        assertThat(result.linkedExpense().id()).isEqualTo(3L);
+        assertThat(result.linkedExpense().year()).isEqualTo(2026);
+        assertThat(result.linkedExpense().month()).isEqualTo(12);
+        assertThat(result.linkedExpense().description()).isEqualTo("Fatura Nubank · 12/2026");
+        assertThat(result.linkedExpense().amount()).isNull();
+    }
+
+    @Test
+    void create_linkToCardOfAnotherUser_isRejected() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        User other = User.builder().id(2L).build();
+        Card card = Card.builder().id(3L).name("Nubank").user(other).build();
+        LoanCreateRequest request = new LoanCreateRequest("Maria", null, new BigDecimal("500.00"),
+                LocalDate.now(), null, LoanType.BORROWED, null, null, 3L, 2026, 12);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(cardRepository.findById(3L)).thenReturn(Optional.of(card));
+
+        assertThatThrownBy(() -> loanService.create(request))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("Acesso negado");
+        verify(loanRepository, never()).save(any());
+    }
+
+    @Test
+    void create_linkToCardWithoutValidMonth_isRejected() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        LoanCreateRequest request = new LoanCreateRequest("Maria", null, new BigDecimal("500.00"),
+                LocalDate.now(), null, LoanType.BORROWED, null, null, 3L, 2026, 13);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+
+        assertThatThrownBy(() -> loanService.create(request))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("mês e o ano da fatura");
+        verify(loanRepository, never()).save(any());
+    }
+
+    @Test
+    void create_linkToBillAndCardInvoice_isRejected() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        LoanCreateRequest request = new LoanCreateRequest("Maria", null, new BigDecimal("500.00"),
+                LocalDate.now(), null, LoanType.BORROWED, 7L, null, 3L, 2026, 12);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+
+        assertThatThrownBy(() -> loanService.create(request))
+                .isInstanceOf(RuntimeException.class)
+                .hasMessageContaining("só a uma delas");
+    }
+
+    @Test
+    void update_movesTheLinkFromABillToACardInvoiceAndClearsTheBill() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        Bill oldBill = Bill.builder().id(7L).user(owner).description("Luz").amount(new BigDecimal("200.00")).build();
+        Card card = Card.builder().id(3L).name("Nubank").user(owner).build();
+        Loan loan = Loan.builder().id(5L).user(owner).personName("Maria").type(LoanType.BORROWED)
+                .amount(new BigDecimal("400.00")).dateLent(LocalDate.of(2026, 12, 1)).bill(oldBill).build();
+        LoanCreateRequest request = new LoanCreateRequest("Maria", null, new BigDecimal("400.00"),
+                LocalDate.of(2026, 12, 1), null, LoanType.BORROWED, null, null, 3L, 2026, 12);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(loanRepository.findById(5L)).thenReturn(Optional.of(loan));
+        when(cardRepository.findById(3L)).thenReturn(Optional.of(card));
+        when(loanRepository.save(any(Loan.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        LoanResponse result = loanService.update(5L, request);
+
+        assertThat(result.linkedExpense().kind()).isEqualTo("INVOICE");
+        assertThat(loan.getBill()).isNull();
+    }
+
+    @Test
+    void update_withoutLinkClearsACardInvoiceLink() {
+        User owner = User.builder().id(1L).email(EMAIL).build();
+        Card card = Card.builder().id(3L).name("Nubank").user(owner).build();
+        Loan loan = Loan.builder().id(5L).user(owner).personName("Maria").type(LoanType.BORROWED)
+                .amount(new BigDecimal("400.00")).dateLent(LocalDate.of(2026, 12, 1))
+                .card(card).invoiceYear(2026).invoiceMonth(12).build();
+        LoanCreateRequest request = new LoanCreateRequest("Maria", null, new BigDecimal("400.00"),
+                LocalDate.of(2026, 12, 1), null, LoanType.BORROWED, null, null);
+
+        when(userRepository.findByEmail(EMAIL)).thenReturn(Optional.of(owner));
+        when(loanRepository.findById(5L)).thenReturn(Optional.of(loan));
+        when(loanRepository.save(any(Loan.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        LoanResponse result = loanService.update(5L, request);
+
+        assertThat(result.linkedExpense()).isNull();
+        assertThat(loan.getCard()).isNull();
+        assertThat(loan.getInvoiceYear()).isNull();
+        assertThat(loan.getInvoiceMonth()).isNull();
     }
 
     @Test

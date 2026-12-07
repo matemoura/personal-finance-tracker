@@ -750,6 +750,7 @@ async function loadPendingInvoicesList() {
                 <div class="min-w-0">
                     <div class="text-[13px] font-semibold truncate" style="color:var(--app-heading)">${MONTHS_LONG[inv.month - 1]} de ${inv.year}</div>
                     <div class="money text-[12px]" style="color:var(--app-muted)">R$ ${formatCurrency(inv.total)}</div>
+                    ${Number(inv.borrowedAmount) > 0 ? `<div class="text-[11px] font-medium" style="color:var(--app-muted)">R$ ${formatCurrency(inv.borrowedAmount)} emprestado${inv.borrowedFrom ? ` (${escapeHtml(inv.borrowedFrom)})` : ""}</div>` : ""}
                 </div>
                 <button class="app-button px-3 py-1.5 rounded-lg text-[12px] font-semibold transition flex-shrink-0 whitespace-nowrap">Marcar como paga</button>
             `;
